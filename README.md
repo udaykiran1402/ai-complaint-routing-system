@@ -1,4 +1,6 @@
-# AI Complaint Auto-Routing System
+# AI Complaint Auto-Routing System — Streamlit demo
+
+This deployment branch intentionally uses the lightweight text engine. For the full local neural/audio/video setup, see [main](https://github.com/udaykiran1402/ai-complaint-routing-system/tree/main).
 
 **Multimodal grievance triage · supervised NLP · confidence-aware routing · human review · case operations**
 
