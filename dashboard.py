@@ -17,13 +17,13 @@ from src.triage.media import (load_image, ocr_image, synthetic_image, synthetic_
                               load_whisper, transcribe_recording, normalize_recording)
 from src.triage.casebook import operational_priority
 from src.triage.resolution import recommend_resolution
+from src.triage.metric_cards import render_metric_cards
 from src.triage.platform_ui import (configuration, submission_form, show_tracking, render_tracking_page,
                                     manager_access, render_inbox, render_assignments, render_workers)
 
 st.set_page_config(page_title="Complaint Auto-Routing AI", layout="wide", page_icon="📋")
 st.markdown("""
 <style>
-[data-testid="stMetric"] {border:1px solid rgba(125,145,170,.25);border-radius:12px;padding:12px 16px;}
 [data-testid="stMainBlockContainer"] {max-width:1200px;padding-top:2.2rem;}
 [data-testid="stSidebar"] {border-right:1px solid rgba(125,145,170,.2);}
 </style>
@@ -95,11 +95,12 @@ def render_evidence(result):
     else:
         st.success("AI recommendation ready for manager review and assignment.")
     st.subheader("AI recommendation")
-    a, b, c = st.columns(3)
-    a.metric("Suggested officer", result["department"])
-    b.metric("Operational priority", effective, help="An urgency-term rule can elevate priority for human review.")
-    c.metric("Resolution ETA", f"{result['eta_days']:.1f} days", help="Model-predicted duration; not a service guarantee.")
-    st.caption("ETA is a model estimate derived from training data, not a confirmed date or actual resolution time.")
+    render_metric_cards([
+        ("Suggested department", result["department"]),
+        ("Operational priority", effective),
+        ("Estimated resolution time", f"{result['eta_days']:.1f} days"),
+    ])
+    st.caption("Urgency terms may elevate operational priority for human review. ETA is a model estimate derived from training data, not a confirmed date or actual resolution time.")
     if result["policy"]["needs_review"]:
         st.warning("The department and ETA are provisional until a human reviews this complaint.")
     if signals:
@@ -312,10 +313,11 @@ else:
         st.info("Original neural artifacts have their own historical evaluation. This grouped benchmark measures only the lightweight model.")
         engine = load_sparse_v2()
     measured = engine.metrics
-    a, b, c = st.columns(3)
-    a.metric("Training examples", f"{measured['training_samples']:,}")
-    b.metric("Held-out test examples", f"{measured['test']['samples']:,}")
-    c.metric("Training templates", measured["training_templates"])
+    render_metric_cards([
+        ("Training examples", f"{measured['training_samples']:,}"),
+        ("Held-out test examples", f"{measured['test']['samples']:,}"),
+        ("Training templates", measured["training_templates"]),
+    ])
     st.markdown("**Template-held-out classification and regression**")
     rows = []
     for split in ("validation", "test"):
