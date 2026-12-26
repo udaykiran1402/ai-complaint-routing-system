@@ -36,3 +36,4 @@ python-dotenv>=1.0.0
 
 # Data Generation
 faker>=19.0.0
+psycopg[binary]>=3.2,<4
