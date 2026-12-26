@@ -50,6 +50,12 @@ flowchart LR
 
 The front page includes separate upload controls for an image, audio and video as well as text. Choose one uploaded file, extract its text, then review and edit the transcript before routing. Image OCR extracts visible printed text in English, Telugu or Hindi; it is not scene recognition or a pothole detector. For a photo with no readable text, enter a description of the incident. Audio and video use the speech track; no visual video frame classification is claimed. The hosted engine uses multilingual Whisper tiny with int8 CPU inference, downloading weights once if needed and translating speech to English for the public classifier. The original local neural mode uses the original Whisper adapter. Uploads are capped at 20 MB; audio processing covers up to the first 120 seconds; raw media is not retained in cases. Synthetic image and audio samples perform actual OCR/transcription rather than returning preset text. The public routing model remains English-oriented.
 
+## Resolution recommendations and similar cases
+
+The complaint result reports the predicted responsible officer, priority, resolution ETA in days, and an issue-specific suggested action plan from transparent department/keyword playbooks. Low-confidence complaints receive manual-triage guidance rather than a definitive repair instruction. Urgency checks remain separate; never wait for an ETA in a hazardous situation.
+
+The dashboard retrieves related earlier cases from the current session, including their recorded status, predicted ETA, actual elapsed resolution time and operator-entered resolution note when resolved. Separately, the training-corpus matches display reference IDs, similarities and generated resolution-duration values. The default reference data is synthetic, not verified municipal history. No resolution or dispatch is simulated or represented as completed by the AI. Session records are not a persistent cross-user database.
+
 ## Engineering features
 
 - Eight officer categories: water, electricity, roads, sanitation, building inspection, noise, public health and parks.
@@ -130,6 +136,7 @@ On macOS/Linux use `COMPLAINT_ENABLE_NEURAL=1 python -m streamlit run dashboard.
 | `src/triage/engine.py` | Lightweight model, grouped split, score-gated inference, evidence |
 | `src/triage/media.py` | Bounded image OCR, FFmpeg decoding, Whisper tiny and synthetic media examples |
 | `src/triage/neural.py` | Optional original neural inference and media adapter |
+| `src/triage/resolution.py` | Issue-specific officer action playbooks and low-confidence review guidance |
 | `src/triage/casebook.py` | Case state machine, urgency rule, SLA, audit trail |
 | `src/inference/`, `src/training/`, `src/preprocessing/` | Original neural workflow |
 | `scripts/` | Original model setup, data generation and training |

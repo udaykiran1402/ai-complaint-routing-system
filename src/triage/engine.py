@@ -285,7 +285,8 @@ class SparseTriageEngine:
                 continue
             seen.add(item["group"])
             matches.append({"case_id": item["case_id"], "text": item["text"],
-                            "department": DEPARTMENTS[item["officer_id"]], "similarity": float(similarities[i])})
+                            "department": DEPARTMENTS[item["officer_id"]], "similarity": float(similarities[i]),
+                            "eta_days": float(item["eta_days"]), "status": item.get("status"), "source": "Synthetic reference"})
             if len(matches) == 3:
                 break
         # Local linear contributions, not LLM-generated explanations.
@@ -308,11 +309,15 @@ class SparseTriageEngine:
             "latency_ms": round((perf_counter() - started) * 1000, 1),
         }
 
-    def find_duplicates(self, text, cases):
+    def find_related(self, text, cases, *, min_similarity=0.30, limit=3):
         if not cases:
             return []
         q = self.transform([clean(text)])
         matrix = self.transform([c["text"] for c in cases])
         scores = cosine_similarity(q, matrix)[0]
         return [{"case_id": cases[i]["id"], "similarity": float(scores[i])}
-                for i in np.argsort(-scores) if scores[i] >= DUPLICATE_SCORE][:3]
+                for i in np.argsort(-scores) if scores[i] >= min_similarity][:limit]
+
+
+    def find_duplicates(self, text, cases):
+        return self.find_related(text, cases, min_similarity=DUPLICATE_SCORE)

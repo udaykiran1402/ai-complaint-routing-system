@@ -15,7 +15,8 @@ from threadpoolctl import threadpool_limits
 from src.triage.engine import SparseTriageEngine, DEPARTMENTS, MAX_TEXT
 from src.triage.media import (load_image, ocr_image, synthetic_image, synthetic_audio,
                               load_whisper, transcribe_recording, normalize_recording)
-from src.triage.casebook import create_case, transition, sla_state, metrics, operational_priority
+from src.triage.casebook import create_case, transition, sla_state, metrics, operational_priority, related_case_details
+from src.triage.resolution import recommend_resolution
 
 st.set_page_config(page_title="Complaint Auto-Routing AI", layout="wide", page_icon="📋")
 st.markdown("""
@@ -77,7 +78,7 @@ except Exception:
 
 cases = st.session_state.casebook
 
-def render_evidence(result, duplicates=()):
+def render_evidence(result, duplicates=(), related=()):
     effective, signals = operational_priority(result)
     gated = result["policy"]["needs_review"] or bool(duplicates) or bool(signals)
     if gated:
@@ -88,7 +89,19 @@ def render_evidence(result, duplicates=()):
     a, b, c = st.columns(3)
     a.metric("Suggested officer", result["department"])
     b.metric("Operational priority", effective, help="An urgency-term rule can elevate priority for human review.")
-    c.metric("Predicted resolution", f"{result['eta_days']:.1f} days", help="Synthetic-data estimate, not a service guarantee.")
+    c.metric("Resolution ETA", f"{result['eta_days']:.1f} days", help="Model-predicted duration; not a service guarantee.")
+    st.caption("ETA is a model estimate derived from training data, not a confirmed date or actual resolution time.")
+    if result["policy"]["needs_review"]:
+        st.warning("The department and ETA are provisional until a human reviews this complaint.")
+    if signals:
+        st.warning("Potential safety/urgency issue: escalate promptly to the appropriate service; do not wait for the resolution ETA.")
+    plan = recommend_resolution(result)
+    st.markdown("### Recommended solution")
+    st.markdown("**" + plan["title"] + "**")
+    for index, step in enumerate(plan["steps"], 1):
+        st.write(f"{index}. {step}")
+    st.caption("Suggested officer actions · " + plan["source"] + " · not a confirmed repair or dispatch.")
+
     st.caption(f"Routing model score: {result['route_score']:.1%} · Priority model: {result['priority']} ({result['priority_score']:.1%}) · Inference: {result['latency_ms']:.1f} ms")
     st.markdown("**Top department candidates**")
     for candidate in result["candidates"]:
@@ -105,12 +118,31 @@ def render_evidence(result, duplicates=()):
     if result.get("terms"):
         st.markdown("**Model evidence: positive word contributions**")
         st.write(" · ".join(result["terms"]))
+    st.markdown("### Similar previous complaints")
+    history = related_case_details(related, cases)
+    if history:
+        st.caption("Previously submitted cases in this session · ranked by similarity.")
+        for row in history:
+            with st.container(border=True):
+                st.markdown(f"**{row['case_id']} · {row['status']}**")
+                st.text(row["text"])
+                st.caption(f"{row['department']} · Similarity {row['similarity']:.0%} · Original ETA {row['eta_days']:.1f} days")
+                if row["actual_days"] is not None:
+                    hours = row["actual_days"] * 24
+                    st.write(f"Recorded time to resolution: {hours:.1f} hours" if hours < 24 else f"Recorded time to resolution: {row['actual_days']:.1f} days")
+                if row["resolution_note"]:
+                    st.text("Recorded resolution: " + row["resolution_note"])
+    else:
+        st.info("No sufficiently similar previous submissions in this session yet.")
     st.markdown("**Similar reference complaints**")
-    st.caption("Synthetic training records only · " + result["similarity_kind"])
+    st.caption("Generated/synthetic reference data by default; not verified past municipal records · " + result["similarity_kind"])
     for row in result["similar"]:
         with st.container(border=True):
-            st.write(row["text"])
-            st.caption(f"{row['department']} · similarity {row['similarity']:.2f}")
+            st.markdown(f"**Reference #{row['case_id']}**")
+            st.text(row["text"])
+            st.caption(f"{row['department']} · Similarity {row['similarity']:.0%}")
+            if row.get("eta_days") is not None:
+                st.write(f"Reference resolution estimate: {float(row['eta_days']):.1f} days")
     if duplicates:
         st.markdown("**Possible duplicates in your queue**")
         for duplicate in duplicates:
@@ -245,8 +277,9 @@ if page == "New complaint":
             st.session_state.pop("analysis", None)
             try:
                 result = engine.predict(text)
+                related = engine.find_related(result["text"], cases)
                 duplicates = engine.find_duplicates(result["text"], cases)
-                st.session_state.analysis = {"key": (engine.model_id, input_type, signature, text.strip()), "result": result, "duplicates": duplicates, "created": None}
+                st.session_state.analysis = {"key": (engine.model_id, input_type, signature, text.strip()), "result": result, "duplicates": duplicates, "related": related, "created": None}
             except ValueError as exc:
                 st.warning(str(exc))
             except Exception:
@@ -258,7 +291,7 @@ if page == "New complaint":
         if not analysis or analysis["key"] != (engine.model_id, input_type, signature, text.strip()):
             st.info("Upload a photo, audio or video, or enter text. Your AI triage report will appear here after analysis.")
         else:
-            render_evidence(analysis["result"], analysis["duplicates"])
+            render_evidence(analysis["result"], analysis["duplicates"], analysis.get("related", ()))
             if analysis["created"]:
                 st.success("Case created: " + analysis["created"] + ". Open Case queue to manage it.")
             elif len(cases) >= 100:
@@ -266,7 +299,7 @@ if page == "New complaint":
             elif st.button("Create complaint case", type="primary", use_container_width=True):
                 result = analysis["result"]
                 duplicates = engine.find_duplicates(result["text"], cases)
-                new = create_case(result, duplicates, input_type=input_type)
+                new = create_case(result, duplicates, input_type=input_type, related=analysis.get("related", ()))
                 cases.append(new)
                 analysis["created"] = new["id"]
                 st.session_state.last_case = new["id"]
@@ -323,7 +356,7 @@ elif page == "Case queue":
             st.markdown("**Audit trail**")
             st.dataframe(pd.DataFrame(case["events"]), hide_index=True, use_container_width=True)
             with st.expander("Original model evidence"):
-                render_evidence(case["prediction"], case["duplicates"])
+                render_evidence(case["prediction"], case["duplicates"], case.get("related", ()))
 
 elif page == "Operations":
     st.title("Operations overview")

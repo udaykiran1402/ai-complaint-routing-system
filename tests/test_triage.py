@@ -1,7 +1,8 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from src.triage.engine import SparseTriageEngine, group_dataset, routing_policy
-from src.triage.casebook import create_case, transition, sla_state, operational_priority, metrics
+from src.triage.casebook import create_case, transition, sla_state, operational_priority, metrics, related_case_details
+from src.triage.resolution import recommend_resolution
 
 class TriageTests(unittest.TestCase):
     @classmethod
@@ -71,6 +72,43 @@ class TriageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             transition(case, "Assign different department", department="Sanitation Officer")
 
+    def test_issue_specific_solution(self):
+        water = self.engine.predict("Water supply has been disrupted in our residential colony for three days.")
+        road = self.engine.predict("There are large potholes on Gandhi Road and the asphalt is damaged.")
+        garbage = self.engine.predict("Garbage has not been collected for three days in our residential colony.")
+        power = self.engine.predict("The transformer is sparking near the market and there are exposed wires.")
+        self.assertEqual(recommend_resolution(water)["title"], "Restore water supply")
+        self.assertEqual(recommend_resolution(road)["title"], "Inspect and repair road damage")
+        self.assertEqual(recommend_resolution(garbage)["title"], "Restore waste collection and cleanup")
+        self.assertEqual(recommend_resolution(power)["title"], "Escalate an electrical safety hazard")
+        unknown = self.engine.predict("My mobile phone cannot connect to the internet and the app keeps crashing.")
+        self.assertEqual(recommend_resolution(unknown)["title"], "Manual triage required")
+        for result in [water, road, garbage, power]:
+            for reference in result["similar"]:
+                self.assertGreaterEqual(reference["eta_days"], .5)
+                self.assertEqual(reference["source"], "Synthetic reference")
+
+    def test_previous_complaint_history(self):
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        water = self.engine.predict("Water supply has been disrupted in our residential colony for three days.")
+        road = self.engine.predict("There are large potholes on Gandhi Road and the asphalt is damaged.")
+        past = create_case(water, at=start)
+        if past["status"] == "Needs review":
+            past = transition(past, "Approve assignment", at=start)
+        past = transition(past, "Start work", at=start)
+        past = transition(past, "Resolve", note="Verified water flow after pipe repair.", at=start + timedelta(hours=36))
+        other = create_case(road, at=start)
+        result = self.engine.predict("Water supply has been disrupted in our neighborhood for three days.")
+        matches = self.engine.find_related(result["text"], [past, other])
+        history = related_case_details(matches, [past, other])
+        self.assertEqual(history[0]["case_id"], past["id"])
+        self.assertEqual(history[0]["status"], "Resolved")
+        self.assertEqual(history[0]["actual_days"], 1.5)
+        self.assertEqual(history[0]["resolution_note"], "Verified water flow after pipe repair.")
+        self.assertNotIn(other["id"], [r["case_id"] for r in history])
+        self.assertIsNone(related_case_details([{"case_id": other["id"], "similarity": 1.0}], [other])[0]["actual_days"])
+        self.assertEqual(related_case_details([], []), [])
+
     def test_validation(self):
         with self.assertRaises(ValueError):
             self.engine.predict("hi")
@@ -79,3 +117,4 @@ class TriageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

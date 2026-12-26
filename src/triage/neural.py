@@ -51,7 +51,8 @@ class NeuralTriageEngine:
         eta = float(self.pipe.eta_predictor.predict(emb)[0])
         rows = self.pipe.similarity_search.search(emb, k=3)
         similar = [{"case_id": str(r.get("complaint_id", "")), "text": r.get("text", ""),
-                    "department": DEPARTMENTS[int(r["officer_id"])], "similarity": float(r["similarity_score"])}
+                    "department": DEPARTMENTS[int(r["officer_id"])], "similarity": float(r["similarity_score"]),
+                    "eta_days": r.get("eta_days"), "status": r.get("status"), "source": "Reference corpus"}
                    for r in rows if "officer_id" in r]
         sim = max((r["similarity"] for r in similar), default=0.0)
         # These gates are conservative illustrative defaults, not fitted for the neural model.
@@ -64,11 +65,14 @@ class NeuralTriageEngine:
                 "similarity_kind": self.similarity_kind, "terms": [], "policy": policy,
                 "latency_ms": round((perf_counter()-start)*1000,1)}
 
-    def find_duplicates(self, text, cases):
+    def find_related(self, text, cases, *, min_similarity=0.45, limit=3):
         if not cases:
             return []
         matrix = self.pipe.embedder.embed([self.pipe.process_text(clean(text))]
                                          + [self.pipe.process_text(c["text"]) for c in cases])
         scores = cosine_similarity(matrix[:1], matrix[1:])[0]
         return [{"case_id": cases[i]["id"], "similarity": float(scores[i])}
-                for i in np.argsort(-scores) if scores[i] >= DUPLICATE_SCORE][:3]
+                for i in np.argsort(-scores) if scores[i] >= min_similarity][:limit]
+
+    def find_duplicates(self, text, cases):
+        return self.find_related(text, cases, min_similarity=DUPLICATE_SCORE)

@@ -22,7 +22,7 @@ def operational_priority(prediction):
     signals = urgency_signals(prediction["text"])
     return ("High" if signals else prediction["priority"]), signals
 
-def create_case(prediction, duplicates=(), at=None, input_type="Text"):
+def create_case(prediction, duplicates=(), at=None, input_type="Text", related=()):
     at = at or now()
     priority, signals = operational_priority(prediction)
     reasons = list(prediction["policy"]["reasons"])
@@ -30,6 +30,7 @@ def create_case(prediction, duplicates=(), at=None, input_type="Text"):
         reasons.append("Urgency terms require human review: " + ", ".join(signals))
     if duplicates:
         reasons.append("Possible duplicate in the current session")
+    from src.triage.resolution import recommend_resolution
     status = "Needs review" if reasons or prediction["policy"]["needs_review"] else "Assigned"
     return {
         "id": "CR-" + uuid4().hex[:12].upper(),
@@ -38,7 +39,8 @@ def create_case(prediction, duplicates=(), at=None, input_type="Text"):
         "department": prediction["department"] if status == "Assigned" else None,
         "priority": priority, "status": status,
         "created": iso(at), "due": iso(at + timedelta(hours=SLA_HOURS[priority])),
-        "duplicates": list(duplicates), "review_reasons": reasons,
+        "duplicates": list(duplicates), "related": list(related), "review_reasons": reasons,
+        "resolution_plan": recommend_resolution(prediction), "resolution_note": None,
         "events": [{"at": iso(at), "action": "Created", "detail": status}],
         "resolved": None,
     }
@@ -69,10 +71,12 @@ def transition(case, action, *, department=None, note="", at=None):
         if not note.strip():
             raise ValueError("A resolution note is required.")
         c["status"], c["resolved"] = "Resolved", iso(at)
+        c["resolution_note"] = note.strip()
     elif action == "Reopen":
         if not note.strip():
             raise ValueError("A reopening reason is required.")
         c["status"], c["resolved"] = "In progress", None
+        c["resolution_note"] = None
     c["events"].append({"at": iso(at), "action": action,
                         "detail": f"{c['status']} | {c['department'] or 'Unassigned'}" + (f" | {note.strip()}" if note.strip() else "")})
     return c
@@ -92,3 +96,24 @@ def metrics(cases, at=None):
             "active": sum(c["status"] in ("Assigned", "In progress") for c in cases),
             "resolved": sum(c["status"] == "Resolved" for c in cases),
             "overdue": sum(sla_state(c, at) == "Overdue — escalate" for c in cases)}
+
+
+def related_case_details(matches, cases):
+    """Join recorded session outcomes to ranked IDs, with no invented history."""
+    by_id = {case["id"]: case for case in cases}
+    rows = []
+    for item in matches:
+        case = by_id.get(item["case_id"])
+        if case is None:
+            continue
+        days = None
+        note = None
+        if case["status"] == "Resolved" and case.get("resolved"):
+            days = max(0.0, (datetime.fromisoformat(case["resolved"]) -
+                             datetime.fromisoformat(case["created"])).total_seconds() / 86400)
+            note = case.get("resolution_note")
+        rows.append({"case_id": case["id"], "text": case["text"], "similarity": item["similarity"],
+                     "department": case["department"] or "Unassigned",
+                     "status": case["status"], "eta_days": case["prediction"]["eta_days"],
+                     "actual_days": days, "resolution_note": note})
+    return rows
