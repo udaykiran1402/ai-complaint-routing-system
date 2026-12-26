@@ -1,11 +1,16 @@
 """Complaint Auto-Routing System — triage and case management dashboard."""
 import os
+# Constrain native numerical libraries on shared CPU hosting before imports.
+for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS", "OMP_THREAD_LIMIT"):
+    os.environ[name] = "1"
+import logging
 import json
 import hashlib
 import tempfile
 from datetime import datetime
 import pandas as pd
 import streamlit as st
+from threadpoolctl import threadpool_limits
 
 from src.triage.engine import SparseTriageEngine, DEPARTMENTS, MAX_TEXT
 from src.triage.media import (load_image, ocr_image, synthetic_image, synthetic_audio,
@@ -23,7 +28,8 @@ st.markdown("""
 
 @st.cache_resource(show_spinner="Training the reproducible text models…")
 def load_sparse():
-    return SparseTriageEngine()
+    with threadpool_limits(limits=1):
+        return SparseTriageEngine()
 
 @st.cache_resource(show_spinner="Loading original neural artifacts…")
 def load_neural():
@@ -177,8 +183,9 @@ if page == "New complaint":
                     st.warning("No intelligible speech was extracted. Try a clearer recording or enter text.")
             except (ValueError, RuntimeError) as exc:
                 st.error(str(exc))
-            except Exception:
-                st.error("Media extraction failed. Check the file, decoder, or initial model download; no transcript was substituted.")
+            except Exception as exc:
+                logging.exception("Media extraction failed")
+                st.error(f"Media extraction failed ({type(exc).__name__}). Check the decoder or initial model download; no transcript was substituted.")
         with st.expander("Try sample image or audio without uploading"):
             st.caption("These synthetic examples actually run OCR or speech recognition.")
             pic, voice = st.columns(2)
@@ -193,8 +200,11 @@ if page == "New complaint":
                     st.session_state.media_processed = {"signature": None, "source": "Image OCR — synthetic sample"}
                     st.session_state.pop("analysis", None)
                     st.success("Image OCR completed.")
-                except Exception:
-                    st.error("Sample OCR did not complete.")
+                except (ValueError, RuntimeError) as exc:
+                    st.error(str(exc))
+                except Exception as exc:
+                    logging.exception("Sample OCR failed")
+                    st.error(f"Sample OCR failed ({type(exc).__name__}): {exc}")
             if voice.button("Run audio sample", disabled=bool(uploads), use_container_width=True):
                 try:
                     sample = synthetic_audio()
@@ -207,8 +217,11 @@ if page == "New complaint":
                     st.session_state.media_processed = {"signature": None, "source": "Audio — synthetic Whisper sample"}
                     st.session_state.pop("analysis", None)
                     st.success("Audio speech recognition completed.")
-                except Exception:
-                    st.error("Sample speech recognition did not complete. No transcript was substituted.")
+                except (ValueError, RuntimeError) as exc:
+                    st.error(str(exc))
+                except Exception as exc:
+                    logging.exception("Sample speech recognition failed")
+                    st.error(f"Sample speech recognition failed ({type(exc).__name__}). No transcript was substituted.")
         processed = st.session_state.get("media_processed")
         if selected_kind and processed and processed.get("signature") == signature:
             input_type = processed["source"]
@@ -366,3 +379,4 @@ else:
     st.subheader("Engineering")
     st.markdown("Word and character TF-IDF · Logistic regression for routing and priority · Ridge regression for ETA · cosine retrieval · validation-selected review gate · local linear contributions · auditable workflow.")
     st.caption("Media intake uses OCR or Whisper to produce reviewed text. The original local neural mode uses multilingual MiniLM, the original officer and priority classifiers, ETA model, FAISS and original Whisper transcription. Neither OCR nor speech recognition performance is measured by this text-classifier benchmark.")
+

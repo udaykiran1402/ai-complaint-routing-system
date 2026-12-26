@@ -5,6 +5,7 @@ Whisper models run locally on CPU; model download is a one-time setup step.
 """
 from io import BytesIO
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
@@ -68,9 +69,13 @@ def ocr_image(data, language="eng"):
     try:
         process = subprocess.run([executable, "stdin", "stdout", "-l", language, "--psm", "11"],
                                  input=image_to_bytes(gray), capture_output=True,
-                                 timeout=20, check=True)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError("OCR could not complete. Check language data and image quality.") from exc
+                                 timeout=45, check=True, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("OCR timed out. Try a smaller or clearer image.") from exc
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError("OCR failed: " + exc.stderr.decode("utf-8", "replace").strip()[:240]) from exc
+    except OSError as exc:
+        raise RuntimeError("Could not start Tesseract OCR.") from exc
     return process.stdout.decode("utf-8", "replace").strip()[:3000]
 
 
@@ -84,9 +89,9 @@ def normalize_recording(data, filename, kind, directory):
     target = Path(directory) / "audio.wav"
     source.write_bytes(data)
     try:
-        subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-i", str(source),
+        subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-threads", "1", "-i", str(source),
                         "-map", "0:a:0", "-t", str(MAX_RECORDING_SECONDS),
-                        "-ac", "1", "-ar", "16000", "-vn", "-y", str(target)],
+                        "-ac", "1", "-ar", "16000", "-vn", "-threads", "1", "-y", str(target)],
                        capture_output=True, timeout=35, check=True)
         if target.stat().st_size < 100:
             raise ValueError("No usable speech track found.")
@@ -99,13 +104,13 @@ def load_whisper():
     from faster_whisper import WhisperModel
     # Multilingual Whisper tiny, quantized for CPU. Hugging Face model files
     # are cached after the initial download; no remote inference calls.
-    return WhisperModel("tiny", device="cpu", compute_type="int8", cpu_threads=2, num_workers=1)
+    return WhisperModel("tiny", device="cpu", compute_type="int8", cpu_threads=1, num_workers=1)
 
 
 def transcribe_recording(model, data, filename, kind, english=True):
     with tempfile.TemporaryDirectory(prefix="complaint-media-") as folder:
         target = normalize_recording(data, filename, kind, folder)
-        segments, info = model.transcribe(str(target), beam_size=3,
+        segments, info = model.transcribe(str(target), beam_size=2,
                                           task="translate" if english else "transcribe",
                                           vad_filter=True, condition_on_previous_text=False)
         extracted = " ".join(s.text.strip() for s in segments if s.text.strip()).strip()[:3000]
@@ -138,3 +143,4 @@ def synthetic_audio():
                         "Water supply has been disrupted in our colony for three days. Please restore the water supply."],
                        capture_output=True, timeout=15, check=True)
         return target.read_bytes()
+
