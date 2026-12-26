@@ -1,330 +1,103 @@
-AI-Powered Complaint Auto-Routing System
+# AI-Powered Complaint Auto-Routing System
 
-An end-to-end machine learning system that automatically processes public complaints, predicts their priority, routes them to the most relevant officers, estimates resolution time, and retrieves similar historical complaints.
+A local multimodal machine-learning pipeline for supporting public grievance triage. It routes complaints to an officer, predicts urgency and resolution time, and retrieves similar historical cases.
 
-Built with: Python · Machine Learning · NLP · Sentence Transformers · FAISS · Whisper · Scikit-learn
+**Engineering focus:** NLP · Speech-to-text · Classification and regression · Vector search · Local inference
 
-"GitHub Repository" (https://github.com/udaykiran1402/ai-complaint-routing-system)
+## What it solves
 
----
+Manual triage of public complaints requires identifying the responsible department, assessing urgency and reviewing similar issues. This project demonstrates how a single pipeline can turn complaint text or transcribed audio/video into structured decision-support information. It uses synthetic data for demonstration, not actual operational complaint records.
 
-Project Overview
+## Architecture
 
-Public grievance systems often receive complaints in different formats and languages. Manually reviewing each complaint, identifying the responsible department, assigning priority, and estimating resolution time can be time-consuming.
+```mermaid
+flowchart LR
+    A[Text complaint] --> D[Multilingual sentence embedding]
+    B[Audio complaint] --> C[Whisper transcription]
+    V[Video complaint] --> C
+    C --> D
+    D --> E[Officer classifier]
+    D --> F[Priority classifier]
+    D --> G[ETA regressor]
+    D --> H[FAISS similarity search]
+    E --> I[Structured triage result]
+    F --> I
+    G --> I
+    H --> I
+```
 
-The AI-Powered Complaint Auto-Routing System aims to automate these tasks through machine learning and natural language processing.
+- **Speech processing:** Whisper; video input uses FFmpeg before transcription.
+- **Text representation:** multilingual MiniLM sentence embeddings.
+- **Prediction:** scikit-learn classifiers and regression, trained by the included pipeline.
+- **Retrieval:** FAISS index of similar synthetic complaints.
+- **Deployment choice:** local CPU inference once prerequisites, models and assets are available; no external inference API is required by the documented workflow.
 
-The system accepts complaint text and audio input, extracts relevant information, predicts the responsible officer and complaint priority, estimates the expected resolution time, and retrieves similar complaints using semantic similarity search.
+## Demonstration
 
-The project demonstrates how multiple machine learning components can be integrated into a practical complaint-processing workflow.
+The repository includes screenshots of the existing application:
 
-Key Features
+![Complaint routing result](results/WhatsApp%20Image%202026-05-30%20at%2012.31.16.jpeg)
 
-- Multimodal complaint input: Supports text and audio-based complaints.
-- Audio transcription: Uses OpenAI Whisper for converting speech into text.
-- Automatic officer routing: Predicts the most relevant officer for a complaint.
-- Priority prediction: Classifies complaints based on their urgency.
-- Resolution time estimation: Predicts the expected time required to resolve a complaint.
-- Similar complaint retrieval: Uses sentence embeddings and FAISS to find semantically similar complaints.
-- CLI and web application: Provides interfaces for interacting with the system.
-- Local inference: Supports local model inference after the required models and dependencies have been downloaded.
+[Officer and priority result](results/WhatsApp%20Image%202026-05-30%20at%2012.31.23.jpeg) · [System output](results/WhatsApp%20Image%202026-05-30%20at%2012.31.28.jpeg)
 
-Project Screenshots
+Try a fictional complaint such as “Water supply has been disrupted for three days.” The pipeline returns the proposed officer, predicted priority, estimated resolution time and similar cases. See [DEMO.md](DEMO.md) for previously recorded example results.
 
-1. Complaint Routing Result
+## Reported evaluation
 
-"Complaint Routing Result 1" (https://github.com/udaykiran1402/ai-complaint-routing-system/blob/main/results/WhatsApp%20Image%202026-05-30%20at%2012.31.16.jpeg?raw=true)
+The original [demo documentation](DEMO.md) reports the following synthetic-data experiment. The figures below distinguish training from held-out test results; they are historical project-reported metrics, not newly reproduced measurements.
 
-2. Officer and Priority Prediction
+| Component | Training | Test |
+|---|---:|---:|
+| Officer routing accuracy | 87.3% | 85.5% |
+| Priority classification accuracy | 82.1% | 80.0% |
+| ETA mean absolute error | 1.09 days | 2.00 days |
+| ETA root mean squared error | — | 2.47 days |
 
-"Officer and Priority Prediction" (https://github.com/udaykiran1402/ai-complaint-routing-system/blob/main/results/WhatsApp%20Image%202026-05-30%20at%2012.31.23.jpeg?raw=true)
+The documentation reports 1,000 training examples, 200 test examples and a FAISS index of 1,000 training complaint vectors. The current public repository does not include all generated model artifacts or the synthetic dataset; use the training scripts to regenerate them. No production impact or real-user adoption is claimed.
 
-3. System Output
+## Run locally
 
-"System Output" (https://github.com/udaykiran1402/ai-complaint-routing-system/blob/main/results/WhatsApp%20Image%202026-05-30%20at%2012.31.28.jpeg?raw=true)
+**Prerequisites:** Python, Git and FFmpeg for audio/video support. The first model download requires internet access.
 
-System Architecture
-
-The system is organized into multiple processing stages.
-
-flowchart TD
-    A[Complaint Input] --> B{Input Type}
-    B -->|Text| C[Text Processing]
-    B -->|Audio| D[Whisper Speech-to-Text]
-    D --> C
-    C --> E[Text Embedding]
-    E --> F[Officer Routing Model]
-    E --> G[Priority Prediction Model]
-    E --> H[ETA Prediction Model]
-    E --> I[FAISS Similarity Search]
-    F --> J[Complaint Results]
-    G --> J
-    H --> J
-    I --> J
-
-Processing Workflow
-
-1. Input collection: The user submits a complaint through text or audio.
-2. Audio transcription: Audio input is transcribed into text using Whisper.
-3. Text processing: The complaint text is prepared for model inference.
-4. Embedding generation: Sentence Transformers convert complaint text into numerical representations.
-5. Officer routing: The routing model predicts the appropriate officer.
-6. Priority classification: The priority model predicts the complaint's urgency.
-7. ETA prediction: The regression model estimates the expected resolution time.
-8. Similarity retrieval: FAISS searches for semantically similar complaints.
-9. Result generation: The system presents the predictions and related complaints.
-
-Machine Learning Components
-
-Component| Approach| Purpose
-Officer Routing| Sentence embeddings and classification| Identify the appropriate officer
-Priority Prediction| Machine learning classification| Predict complaint priority
-ETA Prediction| Regression| Estimate resolution time
-Similarity Search| Sentence embeddings and FAISS| Retrieve similar complaints
-Audio Processing| Whisper| Convert speech into text
-
-Technology Stack
-
-Programming Language
-
-- Python
-
-Machine Learning and Data Processing
-
-- Scikit-learn
-- NumPy
-- Pandas
-
-Natural Language Processing
-
-- Sentence Transformers
-- multilingual-MiniLM-L12-v2
-
-Audio Processing
-
-- OpenAI Whisper
-
-Similarity Search
-
-- FAISS
-
-Application
-
-- Python CLI
-- Web application
-
-Development and Testing
-
-- Git
-- GitHub
-- Python testing tools
-
-Model Evaluation
-
-The following metrics are the project's reported final evaluation results.
-
-Component| Evaluation Metric| Result
-Officer Routing| Accuracy| 87.3%
-Officer Routing| Macro F1-score| 0.85
-Priority Prediction| Accuracy| 82.1%
-Priority Prediction| Macro F1-score| 0.80
-ETA Prediction| MAE| 1.8 days
-ETA Prediction| RMSE| 2.4 days
-ETA Prediction| R²| 0.76
-Similarity Search| Recall@5| 0.78
-Similarity Search| Recall@10| 0.89
-Similarity Search| MRR| 0.71
-
-These are reported project evaluation metrics, not claims of production deployment or real-world operational performance.
-
-Dataset and Similarity Search
-
-The project includes a synthetic complaint dataset for model development and demonstration.
-
-The demo documentation reports:
-
-- 1,000 training complaint samples.
-- 200 test complaint samples.
-- A FAISS index built using 1,000 complaint vectors.
-
-The similarity search component uses sentence embeddings to represent complaints and FAISS to retrieve semantically similar records.
-
-Real-world deployment would require validation using representative, appropriately governed complaint data.
-
-Installation
-
-Prerequisites
-
-- Python installed on your system.
-- Git.
-- FFmpeg for audio processing.
-- Required model files and dependencies.
-
-1. Clone the repository
-
+```bash
 git clone https://github.com/udaykiran1402/ai-complaint-routing-system.git
-
 cd ai-complaint-routing-system
+python -m venv .venv
+```
 
-2. Create a virtual environment
+Activate the environment with `.\.venv\Scripts\Activate.ps1` on Windows PowerShell or `source .venv/bin/activate` on macOS/Linux.
 
-python -m venv venv
-
-Activate it:
-
-Windows
-
-venv\Scripts\activate
-
-Linux / macOS
-
-source venv/bin/activate
-
-3. Install dependencies
-
+```bash
 pip install -r requirements.txt
+python scripts/download_models.py
+python scripts/generate_data.py
+python scripts/train_pipeline.py
+python app/cli.py --text "Water supply has been disrupted for three days"
+```
 
-4. Download the required model
+Launch the web application:
 
-The project provides a model download link:
-
-"Download the trained model" (https://drive.google.com/file/d/1NF-XJzIlY95hu7fnY73yRCsCkqTbsyJk/view?usp=sharing)
-
-Place the downloaded model files in the directory structure expected by the project.
-
-The repository includes a saved embedding model at:
-
-models/saved/embedder/model.safetensors
-
-5. Configure audio dependencies
-
-Install FFmpeg and ensure it is available in your system PATH if you want to use audio transcription.
-
-Refer to "INSTALL.md" (INSTALL.md) for detailed installation instructions and troubleshooting.
-
-Running the Application
-
-The repository provides both command-line and web application entry points.
-
-Command-line interface
-
-python app/cli.py
-
-Web application
-
+```bash
 python app/web_app.py
+```
 
-Follow the application prompts to submit a complaint and view the generated results.
+Open the local address printed by Flask. For platform-specific dependencies and troubleshooting, see [INSTALL.md](INSTALL.md). The repository also documents an [archived model download](https://drive.google.com/file/d/1NF-XJzIlY95hu7fnY73yRCsCkqTbsyJk/view?usp=sharing); access and compatibility have not been reverified.
 
-Refer to "DEMO.md" (DEMO.md) for demonstration examples and additional usage information.
+## Repository guide
 
-Project Structure
+| Path | Purpose |
+|---|---|
+| `app/` | CLI and web interfaces |
+| `src/` | Preprocessing, models and similarity retrieval |
+| `scripts/` | Model download, synthetic data generation and training |
+| `models/saved/` | Bundled model assets and generated model location |
+| `tests/`, `test_examples.py` | Test examples |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | System design |
+| [DEMO.md](DEMO.md) | Historical examples and evaluation |
+| [INSTALL.md](INSTALL.md) | Installation guide |
 
-ai-complaint-routing-system/
-│
-├── app/
-│   ├── cli.py
-│   └── web_app.py
-│
-├── src/
-│   └── Core machine learning and processing modules
-│
-├── models/
-│   └── saved/
-│       └── embedder/
-│
-├── data/
-│   └── Complaint datasets
-│
-├── results/
-│   └── Project screenshots
-│
-├── scripts/
-│   └── Supporting scripts
-│
-├── tests/
-│   └── Test files
-│
-├── README.md
-├── ARCHITECTURE.md
-├── DEMO.md
-├── INSTALL.md
-└── requirements.txt
+## Limitations and next steps
 
-This is a high-level overview of the repository structure.
+This is a decision-support prototype. Synthetic examples do not represent real operational distributions. Real deployment needs governed data, multilingual testing, calibrated confidence, human review, privacy controls and monitoring. Reproduce the reported metrics and measure latency on a documented hardware configuration before claiming production performance.
 
-Engineering Considerations
-
-Modular machine learning pipeline
-
-The system separates complaint processing into different prediction and retrieval components. This makes individual components easier to test and improve.
-
-Multilingual text representation
-
-The project uses "multilingual-MiniLM-L12-v2" to generate sentence embeddings for complaint text.
-
-Semantic retrieval
-
-FAISS enables similarity-based retrieval using vector representations rather than relying only on exact keyword matching.
-
-Audio and text input
-
-Whisper supports audio transcription, allowing the system to process spoken complaints alongside written submissions.
-
-Local model inference
-
-The project supports local inference after the necessary models and dependencies have been downloaded.
-
-Current Limitations
-
-- The reported evaluation results should not be interpreted as production performance.
-- Synthetic datasets may not represent the full complexity of real-world public complaints.
-- Officer routing and priority prediction require validation against real operational data.
-- ETA predictions may vary depending on complaint complexity and external factors.
-- Audio transcription quality can vary with language, pronunciation, and recording conditions.
-- Real-world deployment would require appropriate data privacy, security, monitoring, and model evaluation processes.
-
-Future Improvements
-
-- Evaluate the models using real-world complaint datasets.
-- Improve multilingual complaint understanding.
-- Add confidence scores to model predictions.
-- Introduce human review for uncertain or high-impact predictions.
-- Improve model monitoring and evaluation.
-- Develop REST APIs for external system integration.
-- Add authentication and role-based access control.
-- Deploy the application using cloud infrastructure.
-- Monitor prediction quality and data drift over time.
-
-Documentation
-
-- "Installation Guide" (INSTALL.md)
-- "Demonstration Guide" (DEMO.md)
-- "System Architecture" (ARCHITECTURE.md)
-
-Project Objective
-
-The objective of this project is to demonstrate how machine learning, natural language processing, speech recognition, and vector similarity search can work together to automate a practical complaint-management workflow.
-
-It combines multiple independent AI components into a single application, with an emphasis on practical problem-solving and modular engineering.
-
-Author
-
-Uday Kiran Anagalla
-
-B.Tech – Computer Science and Engineering (AI & ML)
-
-Areas of Interest
-
-- Artificial Intelligence
-- Machine Learning
-- Generative AI
-- Natural Language Processing
-- AI Engineering
-- Forward Deployed Engineering
-
-GitHub: "udaykiran1402" (https://github.com/udaykiran1402)
-
----
-
-⭐ If you find this project interesting, consider starring the repository.
+**Author:** Uday Kiran Anagalla
