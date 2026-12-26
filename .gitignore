@@ -54,3 +54,8 @@ Thumbs.db
 tmp/
 temp/
 *.tmp
+
+# Local virtual environment and credentials
+.venv/
+.env
+.env.*
