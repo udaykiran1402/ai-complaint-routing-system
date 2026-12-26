@@ -59,3 +59,9 @@ temp/
 .venv/
 .env
 .env.*
+
+# Local grievance databases and private hosting configuration
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+.streamlit/secrets.toml

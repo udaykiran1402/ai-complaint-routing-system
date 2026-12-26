@@ -15,8 +15,10 @@ from threadpoolctl import threadpool_limits
 from src.triage.engine import SparseTriageEngine, DEPARTMENTS, MAX_TEXT
 from src.triage.media import (load_image, ocr_image, synthetic_image, synthetic_audio,
                               load_whisper, transcribe_recording, normalize_recording)
-from src.triage.casebook import create_case, transition, sla_state, metrics, operational_priority, related_case_details
+from src.triage.casebook import operational_priority
 from src.triage.resolution import recommend_resolution
+from src.triage.platform_ui import (configuration, submission_form, show_tracking, render_tracking_page,
+                                    manager_access, render_inbox, render_assignments, render_workers)
 
 st.set_page_config(page_title="Complaint Auto-Routing AI", layout="wide", page_icon="📋")
 st.markdown("""
@@ -49,17 +51,21 @@ EXAMPLES = {
     "Sanitation": "Garbage has not been collected for three days in our residential colony.",
     "Outside supported categories": "My mobile phone cannot connect to the internet and the app keeps crashing.",
 }
-if "casebook" not in st.session_state:
-    st.session_state.casebook = []
 if "complaint_text" not in st.session_state:
     st.session_state.complaint_text = ""
 if "last_case" not in st.session_state:
     st.session_state.last_case = None
 
+try:
+    platform_store, sandbox_mode, manager_hash = configuration()
+except Exception:
+    st.error("Platform configuration unavailable. Private mode requires the configured database and manager authentication.")
+    st.stop()
+
 with st.sidebar:
     st.title("Complaint AI")
     st.caption("Grievance triage workspace")
-    page = st.radio("Workspace", ["New complaint", "Case queue", "Operations", "Model evaluation"], label_visibility="collapsed")
+    page = st.radio("Workspace", ["New complaint", "Track complaint", "Manager inbox", "Work assignment", "Worker ratings", "Model evaluation"], label_visibility="collapsed")
     st.divider()
     options = ["Lightweight text ML"]
     if os.getenv("COMPLAINT_ENABLE_NEURAL") == "1":
@@ -67,8 +73,12 @@ with st.sidebar:
     mode = st.selectbox("Inference engine", options)
     st.caption("Public demo: Whisper tiny for audio/video, Tesseract OCR for written images, and locally fitted text ML. Full MiniLM/FAISS neural mode remains available locally.")
     st.divider()
-    st.caption("Use fictional complaints only. This is a prototype, not an official government reporting or emergency-dispatch service.")
-    st.caption("Cases and feedback stay in this browser session's application state; they are not a durable database. Export before leaving.")
+    if sandbox_mode:
+        st.warning("Public fictional sandbox · shared demo database")
+        st.caption("Do not enter real names, phone numbers, addresses or identifying media. All saved citizen identities and worker profiles are fictional. Demo records may reset on redeploy.")
+    else:
+        st.caption("Private deployment · use only authorized complaint data.")
+    st.caption("Prototype, not an official emergency-dispatch service.")
 
 try:
     engine = load_sparse_v2() if mode == "Lightweight text ML" else load_neural_v2()
@@ -76,15 +86,14 @@ except Exception:
     st.error("Selected model could not load. Complete the documented local model setup or choose the lightweight text engine.")
     st.stop()
 
-cases = st.session_state.casebook
 
-def render_evidence(result, duplicates=(), related=()):
+def render_evidence(result):
     effective, signals = operational_priority(result)
-    gated = result["policy"]["needs_review"] or bool(duplicates) or bool(signals)
+    gated = result["policy"]["needs_review"] or bool(signals)
     if gated:
-        st.warning("Human review required before assignment.")
+        st.warning("Manual review required before assignment.")
     else:
-        st.success("Eligible for assignment within this demonstration.")
+        st.success("AI recommendation ready for manager review and assignment.")
     st.subheader("AI recommendation")
     a, b, c = st.columns(3)
     a.metric("Suggested officer", result["department"])
@@ -110,43 +119,20 @@ def render_evidence(result, duplicates=(), related=()):
     reasons = list(result["policy"]["reasons"])
     if signals:
         reasons.append("Urgency terms: " + ", ".join(signals))
-    if duplicates:
-        reasons.append("Possible duplicate in the current session; do not automatically close.")
     if reasons:
         for item in reasons:
             st.write("• " + item)
     if result.get("terms"):
         st.markdown("**Model evidence: positive word contributions**")
         st.write(" · ".join(result["terms"]))
-    st.markdown("### Similar previous complaints")
-    history = related_case_details(related, cases)
-    if history:
-        st.caption("Previously submitted cases in this session · ranked by similarity.")
-        for row in history:
+    with st.expander("AI reference examples (synthetic training data)", expanded=False):
+        st.caption("These are model references, not other citizens' submissions. Actual matching reports appear after complaint submission.")
+        for row in result["similar"]:
             with st.container(border=True):
-                st.markdown(f"**{row['case_id']} · {row['status']}**")
-                st.text(row["text"])
-                st.caption(f"{row['department']} · Similarity {row['similarity']:.0%} · Original ETA {row['eta_days']:.1f} days")
-                if row["actual_days"] is not None:
-                    hours = row["actual_days"] * 24
-                    st.write(f"Recorded time to resolution: {hours:.1f} hours" if hours < 24 else f"Recorded time to resolution: {row['actual_days']:.1f} days")
-                if row["resolution_note"]:
-                    st.text("Recorded resolution: " + row["resolution_note"])
-    else:
-        st.info("No sufficiently similar previous submissions in this session yet.")
-    st.markdown("**Similar reference complaints**")
-    st.caption("Generated/synthetic reference data by default; not verified past municipal records · " + result["similarity_kind"])
-    for row in result["similar"]:
-        with st.container(border=True):
-            st.markdown(f"**Reference #{row['case_id']}**")
-            st.text(row["text"])
-            st.caption(f"{row['department']} · Similarity {row['similarity']:.0%}")
-            if row.get("eta_days") is not None:
-                st.write(f"Reference resolution estimate: {float(row['eta_days']):.1f} days")
-    if duplicates:
-        st.markdown("**Possible duplicates in your queue**")
-        for duplicate in duplicates:
-            st.write(f"{duplicate['case_id']} — similarity {duplicate['similarity']:.2f}")
+                st.write(row["text"])
+                st.caption(f"{row['department']} · Similarity {row['similarity']:.0%}")
+                if row.get("eta_days") is not None:
+                    st.write(f"Reference resolution estimate: {float(row['eta_days']):.1f} days")
 
 def select_example():
     selected = st.session_state.example_choice
@@ -157,7 +143,7 @@ def select_example():
 
 if page == "New complaint":
     st.title("New complaint")
-    st.caption("Analyze a complaint, review the model evidence, then create an auditable case.")
+    st.caption("Describe or upload your complaint, review the AI recommendation, then submit it to the manager.")
     left, right = st.columns([0.95, 1.05], gap="large")
     with left:
         st.subheader("Complaint intake")
@@ -277,9 +263,7 @@ if page == "New complaint":
             st.session_state.pop("analysis", None)
             try:
                 result = engine.predict(text)
-                related = engine.find_related(result["text"], cases)
-                duplicates = engine.find_duplicates(result["text"], cases)
-                st.session_state.analysis = {"key": (engine.model_id, input_type, signature, text.strip()), "result": result, "duplicates": duplicates, "related": related, "created": None}
+                st.session_state.analysis = {"key": (engine.model_id, input_type, signature, text.strip()), "result": result, "created": None}
             except ValueError as exc:
                 st.warning(str(exc))
             except Exception as exc:
@@ -292,98 +276,34 @@ if page == "New complaint":
         if not analysis or analysis["key"] != (engine.model_id, input_type, signature, text.strip()):
             st.info("Upload a photo, audio or video, or enter text. Your AI triage report will appear here after analysis.")
         else:
-            render_evidence(analysis["result"], analysis["duplicates"], analysis.get("related", ()))
+            render_evidence(analysis["result"])
             if analysis["created"]:
-                st.success("Case created: " + analysis["created"] + ". Open Case queue to manage it.")
-            elif len(cases) >= 100:
-                st.warning("Session capacity reached (100 cases). Export from Operations.")
-            elif st.button("Create complaint case", type="primary", use_container_width=True):
-                result = analysis["result"]
-                duplicates = engine.find_duplicates(result["text"], cases)
-                new = create_case(result, duplicates, input_type=input_type, related=analysis.get("related", ()))
-                cases.append(new)
-                analysis["created"] = new["id"]
-                st.session_state.last_case = new["id"]
-                st.rerun()
-
-elif page == "Case queue":
-    st.title("Case queue")
-    st.caption("Approve, reassign, start and resolve prototype cases. Every change records an audit event.")
-    if not cases:
-        st.info("No cases yet. Analyze a complaint and create a case from New complaint.")
-    else:
-        m = metrics(cases)
-        cols = st.columns(4)
-        for col, label, value in zip(cols, ["Needs review", "Active", "Resolved", "Overdue"], [m["review"], m["active"], m["resolved"], m["overdue"]]):
-            col.metric(label, value)
-        f1, f2 = st.columns(2)
-        status_filter = f1.selectbox("Status", ["All", "Needs review", "Assigned", "In progress", "Resolved"])
-        department_filter = f2.selectbox("Department", ["All", "Unassigned"] + DEPARTMENTS)
-        filtered = [c for c in reversed(cases) if (status_filter == "All" or c["status"] == status_filter)
-                    and (department_filter == "All" or (c["department"] or "Unassigned") == department_filter)]
-        if not filtered:
-            st.info("No cases match your filters.")
-        else:
-            rows = [{"Case ID": c["id"], "Department": c["department"] or "Unassigned",
-                     "Priority": c["priority"], "Status": c["status"], "SLA": sla_state(c)} for c in filtered]
-            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-            ticket = st.selectbox("Open case", [c["id"] for c in filtered])
-            case = next(c for c in cases if c["id"] == ticket)
-            st.subheader(ticket)
-            st.text(case["text"])
-            st.caption(f"Created {case['created']} UTC · Demo SLA due {case['due']} UTC · {sla_state(case)}")
-            if case["review_reasons"]:
-                st.warning("Review reasons: " + "; ".join(case["review_reasons"]))
-            allowed = {"Needs review": ["Approve assignment", "Assign different department"],
-                       "Assigned": ["Start work", "Assign different department"],
-                       "In progress": ["Resolve", "Assign different department"], "Resolved": ["Reopen"]}
-            action = st.selectbox("Case action", allowed[case["status"]], key=f"action-{ticket}-{case['status']}")
-            dept = None
-            if action in ("Approve assignment", "Assign different department"):
-                recommended = case["prediction"]["department"]
-                dept = st.selectbox("Responsible officer", DEPARTMENTS, index=DEPARTMENTS.index(recommended), key=f"dept-{ticket}")
-                if action == "Approve assignment" and dept != recommended:
-                    st.caption("Choosing another officer is a reassignment and requires a reason.")
-                    action = "Assign different department"
-            note = st.text_area("Action / resolution note", max_chars=500, key=f"note-{ticket}-{case['status']}")
-            if st.button("Apply case action", type="primary"):
-                try:
-                    updated = transition(case, action, department=dept, note=note)
-                except ValueError as exc:
-                    st.warning(str(exc))
+                if st.session_state.get("track_ticket") == analysis["created"] and st.session_state.get("track_secret"):
+                    show_tracking(platform_store, analysis["created"], st.session_state.track_secret, show_secret=True)
                 else:
-                    cases[cases.index(case)] = updated
+                    st.info("Complaint already submitted. Open Track complaint with your saved private code.")
+            else:
+                ticket = submission_form(platform_store, sandbox_mode, analysis["result"], input_type)
+                if ticket:
+                    analysis["created"] = ticket
+                    st.session_state.last_case = ticket
                     st.rerun()
-            st.markdown("**Audit trail**")
-            st.dataframe(pd.DataFrame(case["events"]), hide_index=True, use_container_width=True)
-            with st.expander("Original model evidence"):
-                render_evidence(case["prediction"], case["duplicates"], case.get("related", ()))
 
-elif page == "Operations":
-    st.title("Operations overview")
-    st.caption("Current session only — these counts reflect actual demo cases, not fabricated service metrics.")
-    summary = metrics(cases)
-    cols = st.columns(5)
-    for col, (name, value) in zip(cols, summary.items()):
-        col.metric(name.title(), value)
-    if cases:
-        table = pd.DataFrame([{"Department": c["department"] or "Unassigned", "Status": c["status"], "Priority": c["priority"]} for c in cases])
-        a, b = st.columns(2)
-        with a:
-            st.subheader("Department workload")
-            st.bar_chart(table["Department"].value_counts())
-        with b:
-            st.subheader("Priority distribution")
-            st.bar_chart(table["Priority"].value_counts())
-        overdue = [c for c in cases if sla_state(c) == "Overdue — escalate"]
-        if overdue:
-            st.warning("SLA escalation candidates: " + ", ".join(c["id"] for c in overdue))
-        else:
-            st.info("No overdue open cases.")
-        st.download_button("Export cases and audit trail (JSON)", data=json.dumps(cases, indent=2), file_name="complaint_cases.json", mime="application/json")
-    else:
-        st.info("Create a case to populate operational analytics.")
-    st.caption("Demo SLA targets: high 24h, medium 72h, low 168h. These are configurable policy assumptions, distinct from predicted ETA. Overdue status is calculated when the dashboard runs; no alerts are sent.")
+elif page == "Track complaint":
+    render_tracking_page(platform_store)
+
+elif page in ("Manager inbox", "Work assignment", "Worker ratings"):
+    if manager_access(sandbox_mode, manager_hash):
+        try:
+            if page == "Manager inbox":
+                render_inbox(platform_store)
+            elif page == "Work assignment":
+                render_assignments(platform_store)
+            else:
+                render_workers(platform_store)
+        except Exception:
+            # Do not log complaint contact details or database credentials.
+            st.error("The manager workspace could not complete the operation. Refresh and retry.")
 
 else:
     st.title("Model evaluation")

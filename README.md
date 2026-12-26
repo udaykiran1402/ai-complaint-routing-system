@@ -8,6 +8,10 @@ A decision-support prototype for municipal/public-service complaints. Convert a 
 
 **Live demo:** [Open Complaint Auto-Routing AI](https://complaint-routing-udaykiran.streamlit.app/)
 
+## Shared grievance platform
+
+The updated public portfolio sandbox supports shared complaint intake, anonymized reports from other residents of the same demo locality, a manager inbox, skill-based worker assignment, customer tracking with a private code, and verified-completion feedback. It uses a shared SQLite sandbox containing fictional identities only. Private mode requires a TLS PostgreSQL database and a configured manager password hash. See [PLATFORM.md](PLATFORM.md) for the end-to-end workflow, privacy model, setup and limitations.
+
 ## Two inference modes
 
 | | Lightweight public demo | Original local neural pipeline |
@@ -54,7 +58,7 @@ The front page includes separate upload controls for an image, audio and video a
 
 The complaint result reports the predicted responsible officer, priority, resolution ETA in days, and an issue-specific suggested action plan from transparent department/keyword playbooks. Low-confidence complaints receive manual-triage guidance rather than a definitive repair instruction. Urgency checks remain separate; never wait for an ETA in a hazardous situation.
 
-The dashboard retrieves related earlier cases from the current session, including their recorded status, predicted ETA, actual elapsed resolution time and operator-entered resolution note when resolved. Separately, the training-corpus matches display reference IDs, similarities and generated resolution-duration values. The default reference data is synthetic, not verified municipal history. No resolution or dispatch is simulated or represented as completed by the AI. Session records are not a persistent cross-user database.
+The grievance platform retrieves reports from other contacts with the same issue classification and locality, showing dates and case status without revealing their names, phone numbers, exact addresses or raw complaint text. The training reference examples remain separately labeled synthetic. Demo manager actions and ratings are persisted only in the fictional sandbox, and hosting restarts may reset it. No actual dispatch is performed.
 
 ## Engineering features
 
@@ -62,8 +66,8 @@ The dashboard retrieves related earlier cases from the current session, includin
 - Top-three officer candidates, uncalibrated model scores, positive linear word contributions (sparse model), retrieval evidence and measured per-request inference latency.
 - Model-score gate based on maximum score, top-two margin and nearest reference similarity. Lightweight thresholds selected using only held-out validation templates, maximizing coverage at a target validation selective accuracy of at least 95% when possible.
 - Separate urgency-term policy raises the operational priority and requires human review; a possible duplicate against the current case queue also requires review. No complaints are silently merged or discarded.
-- Case ID, manual approve or reassign, start work, resolve and reopen with required notes for consequential transitions; timeline and JSON export.
-- Session-level operational metrics, priority/department breakdown, SLA due and overdue candidates. Demo SLA goals (24/72/168 hours) are illustrative policy targets, not predictions or real government commitments.
+- Case ID and private tracking code, manager inbox, skilled-worker assignment, work status and verification, and customer ratings.
+- Shared task history, worker completion and timeliness rates, rework counts and customer rating averages; private database configuration available.
 
 ## Reproduced evaluation — lightweight ML
 
@@ -103,7 +107,7 @@ python -m unittest discover -s tests -p test_media.py -v
 python -m src.triage.benchmark
 ```
 
-Try **Water supply**, **Electricity — urgent review** and **Outside supported categories**. Analyze, create a case and use Case queue to approve/assign, start work and resolve. Operations shows session counts and export. The application requires no API key.
+Try **Water supply**, **Electricity — urgent review** and **Outside supported categories**. Analyze and submit a fictional complaint. Save the tracking ID/code; use Manager inbox and Work assignment to assign and complete a task; Track complaint displays the assigned worker and lets the customer rate completed work. The application requires no API key.
 
 ## Run the original neural / audio / video mode locally
 
@@ -136,6 +140,7 @@ On macOS/Linux use `COMPLAINT_ENABLE_NEURAL=1 python -m streamlit run dashboard.
 | `src/triage/engine.py` | Lightweight model, grouped split, score-gated inference, evidence |
 | `src/triage/media.py` | Bounded image OCR, FFmpeg decoding, Whisper tiny and synthetic media examples |
 | `src/triage/neural.py` | Optional original neural inference and media adapter |
+| `src/triage/platform_store.py`, `src/triage/platform_ui.py` | Shared grievance records, manager inbox, assignments, tracking and ratings |
 | `src/triage/resolution.py` | Issue-specific officer action playbooks and low-confidence review guidance |
 | `src/triage/casebook.py` | Case state machine, urgency rule, SLA, audit trail |
 | `src/inference/`, `src/training/`, `src/preprocessing/` | Original neural workflow |
