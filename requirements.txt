@@ -1,7 +1,8 @@
 streamlit>=1.45,<2
 scikit-learn==1.8.0
 numpy==2.3.5
-pandas==2.2.3
+# pandas 2.3.3 provides Python 3.14 wheels on Streamlit Community Cloud.
+pandas==2.3.3
 scipy==1.17.0
 Pillow>=10.4,<14
 faster-whisper>=1.1,<2
