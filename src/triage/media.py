@@ -9,6 +9,8 @@ import os
 import shutil
 import subprocess
 import tempfile
+import wave
+import numpy as np
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
@@ -91,7 +93,7 @@ def normalize_recording(data, filename, kind, directory):
     try:
         subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-threads", "1", "-i", str(source),
                         "-map", "0:a:0", "-t", str(MAX_RECORDING_SECONDS),
-                        "-ac", "1", "-ar", "16000", "-vn", "-threads", "1", "-y", str(target)],
+                        "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-vn", "-threads", "1", "-y", str(target)],
                        capture_output=True, timeout=35, check=True)
         if target.stat().st_size < 100:
             raise ValueError("No usable speech track found.")
@@ -110,7 +112,13 @@ def load_whisper():
 def transcribe_recording(model, data, filename, kind, english=True):
     with tempfile.TemporaryDirectory(prefix="complaint-media-") as folder:
         target = normalize_recording(data, filename, kind, folder)
-        segments, info = model.transcribe(str(target), beam_size=2,
+        # FFmpeg already decoded the source. Pass a 16 kHz float32 waveform
+        # directly to Whisper, avoiding a second decode and PyAV API changes.
+        with wave.open(str(target), "rb") as audio_file:
+            if (audio_file.getnchannels(), audio_file.getsampwidth(), audio_file.getframerate()) != (1, 2, 16000):
+                raise RuntimeError("Unexpected normalized audio format.")
+            waveform = np.frombuffer(audio_file.readframes(audio_file.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+        segments, info = model.transcribe(waveform, beam_size=2,
                                           task="translate" if english else "transcribe",
                                           vad_filter=True, condition_on_previous_text=False)
         extracted = " ".join(s.text.strip() for s in segments if s.text.strip()).strip()[:3000]
