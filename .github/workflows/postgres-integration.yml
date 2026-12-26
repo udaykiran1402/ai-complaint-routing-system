@@ -1,0 +1,50 @@
+name: Private PostgreSQL integration
+on:
+  push:
+    branches: [private-deployment]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  postgres-lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Start isolated PostgreSQL with TLS
+        shell: bash
+        run: |
+          # Disposable CI-only credentials; never connect to the real database.
+          docker run -d --name complaint-pg -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_PASSWORD=disposable_ci_only \
+            -e POSTGRES_DB=complaints_test postgres:16
+          for i in {1..60}; do
+            if docker exec complaint-pg pg_isready -h 127.0.0.1 -U postgres -d complaints_test; then break; fi
+            sleep 1
+          done
+          docker exec complaint-pg pg_isready -h 127.0.0.1 -U postgres -d complaints_test
+          openssl req -new -x509 -days 1 -nodes -subj '/CN=localhost' \
+            -keyout "$RUNNER_TEMP/server.key" -out "$RUNNER_TEMP/server.crt"
+          docker cp "$RUNNER_TEMP/server.key" complaint-pg:/var/lib/postgresql/data/server.key
+          docker cp "$RUNNER_TEMP/server.crt" complaint-pg:/var/lib/postgresql/data/server.crt
+          docker exec -u root complaint-pg chown postgres:postgres /var/lib/postgresql/data/server.key /var/lib/postgresql/data/server.crt
+          docker exec -u root complaint-pg chmod 600 /var/lib/postgresql/data/server.key
+          docker exec complaint-pg psql -U postgres -d complaints_test -c "ALTER SYSTEM SET ssl = 'on';"
+          docker restart complaint-pg
+          for i in {1..60}; do
+            if docker exec complaint-pg pg_isready -h 127.0.0.1 -U postgres -d complaints_test; then break; fi
+            sleep 1
+          done
+          docker exec complaint-pg pg_isready -h 127.0.0.1 -U postgres -d complaints_test
+      - name: Test persistent private workflow
+        env:
+          COMPLAINT_TEST_DATABASE_URL: postgresql://postgres:disposable_ci_only@127.0.0.1:5432/complaints_test
+        run: |
+          python -m pip install "psycopg[binary]>=3.2,<4"
+          python -m unittest discover -s tests -p test_postgres_platform.py -v
+      - name: Remove disposable database
+        if: always()
+        run: docker rm -f complaint-pg || true

@@ -36,3 +36,29 @@ Use a dedicated database with authorized schema-creation privileges; the app ini
 The current test suite uses independent SQLite store connections to exercise multi-user behavior; the PostgreSQL configuration requires integration testing against your actual database before accepting real users. No real incident notification or dispatch is sent.
 
 Run tests with `python -m unittest discover -s tests -v`.
+
+
+## Separate private hosting entry point
+
+Keep the existing public Streamlit app on the `streamlit-demo` branch with
+`dashboard.py`. Create a separate app from the `private-deployment` branch
+with main file `private_dashboard.py`. This entry point forces private mode
+and refuses to accept personal information if database or manager configuration
+is missing. Do not replace the public portfolio app's secrets.
+
+### PostgreSQL integration test
+
+Use a separate **disposable test database**, not the live grievance database.
+The test creates synthetic residents, workers, assignments and ratings; it
+does not delete existing records. Configure `COMPLAINT_TEST_DATABASE_URL`
+as a private environment variable and run:
+
+```bash
+python -m unittest discover -s tests -p test_postgres_platform.py -v
+```
+
+The test checks TLS, independent connections, cross-user complaint matching,
+contact-data filtering, tracking authorization, assignment, task transitions,
+rating integrity and persistence on reconnect. Without the test URL it skips.
+Delete the disposable database after verification. The real database and
+hosted manager login must still be verified independently before real use.

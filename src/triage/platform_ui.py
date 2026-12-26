@@ -1,6 +1,7 @@
 """Public complaint tracking and manager operations; private contact data gated."""
 import json
 import os
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -29,7 +30,7 @@ def configuration():
     demo = mode == "demo"
     dsn = setting("COMPLAINT_DATABASE_URL", "")
     password = setting("COMPLAINT_MANAGER_PASSWORD_HASH", "")
-    if not demo and (not dsn or not password.startswith("pbkdf2_sha256$600000$")):
+    if not demo and (not dsn or not re.fullmatch(r"pbkdf2_sha256\$600000\$[0-9a-f]{32}\$[0-9a-f]{64}", password)):
         raise RuntimeError("Private mode needs PostgreSQL and the manager password hash. No personal data is accepted until setup is complete.")
     return get_store(demo, dsn if not demo else ""), demo, password
 
