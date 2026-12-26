@@ -28,12 +28,12 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 @st.cache_resource(show_spinner="Training the reproducible text models…")
-def load_sparse():
+def load_sparse_v2():
     with threadpool_limits(limits=1):
         return SparseTriageEngine()
 
 @st.cache_resource(show_spinner="Loading original neural artifacts…")
-def load_neural():
+def load_neural_v2():
     from src.triage.neural import NeuralTriageEngine
     return NeuralTriageEngine()
 
@@ -71,7 +71,7 @@ with st.sidebar:
     st.caption("Cases and feedback stay in this browser session's application state; they are not a durable database. Export before leaving.")
 
 try:
-    engine = load_sparse() if mode == "Lightweight text ML" else load_neural()
+    engine = load_sparse_v2() if mode == "Lightweight text ML" else load_neural_v2()
 except Exception:
     st.error("Selected model could not load. Complete the documented local model setup or choose the lightweight text engine.")
     st.stop()
@@ -282,8 +282,9 @@ if page == "New complaint":
                 st.session_state.analysis = {"key": (engine.model_id, input_type, signature, text.strip()), "result": result, "duplicates": duplicates, "related": related, "created": None}
             except ValueError as exc:
                 st.warning(str(exc))
-            except Exception:
-                st.error("Inference failed. No simulated prediction was substituted.")
+            except Exception as exc:
+                logging.error("Inference failed (%s)", type(exc).__name__, exc_info=True)
+                st.error(f"Inference failed ({type(exc).__name__}). No simulated prediction was substituted.")
         if st.session_state.last_case:
             st.caption("Last created case: " + st.session_state.last_case)
     with right:
@@ -389,7 +390,7 @@ else:
     st.caption("Reproducible synthetic benchmark; model weights and evaluation data are generated locally.")
     if mode != "Lightweight text ML":
         st.info("Original neural artifacts have their own historical evaluation. This grouped benchmark measures only the lightweight model.")
-        engine = load_sparse()
+        engine = load_sparse_v2()
     measured = engine.metrics
     a, b, c = st.columns(3)
     a.metric("Training examples", f"{measured['training_samples']:,}")
