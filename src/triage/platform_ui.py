@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from src.triage.platform_store import AREAS, PERSONAS, DEPARTMENTS, Store, verify_password
+from src.triage.metric_cards import render_metric_cards
 
 def setting(name, default=""):
     val = os.getenv(name)
@@ -122,10 +123,11 @@ def show_tracking(store, ticket, token, *, show_secret=False):
         st.code(token, language=None)
         st.caption("Keep the tracking code private. It is not recoverable from the manager inbox.")
     st.subheader("Complaint tracking")
-    a,b,c = st.columns(3)
-    a.metric("Status", record["status"])
-    b.metric("Estimated resolution", f"{record['eta_days']:.1f} days")
-    c.metric("Priority", record["priority"])
+    render_metric_cards([
+        ("Status", record["status"]),
+        ("Estimated resolution time", f"{record['eta_days']:.1f} days"),
+        ("Priority", record["priority"]),
+    ])
     st.write(f"**Issue:** {record['title']} · **Locality:** {record['area']}")
     st.caption("Submitted " + display_date(record["created"]) + " · " + record["department"])
     if record["needs_review"]:
@@ -141,10 +143,11 @@ def show_tracking(store, ticket, token, *, show_secret=False):
         st.markdown(f"**{task['worker_name']}**")
         st.write(task["skill"])
         st.caption(task["profile"])
-        a,b,c = st.columns(3)
-        a.metric("Customer rating", rating_text(stats))
-        b.metric("Completed jobs", stats["completed"])
-        c.metric("On-time completion", percentage(stats["on_time_rate"]))
+        render_metric_cards([
+            ("Customer rating", rating_text(stats)),
+            ("Completed jobs", stats["completed"]),
+            ("On-time completion", percentage(stats["on_time_rate"])),
+        ])
         st.write(f"**Task status:** {task['status']}")
         st.caption(f"Assigned {display_date(task['assigned'])} · Target {display_date(task['due'])}")
         if task["completed"]:
@@ -196,9 +199,10 @@ def render_inbox(store):
     rows = store.inbox()
     if store.demo and not st.checkbox("Include read-only fictional history samples", value=False):
         rows = [row for row in rows if row["source"] != "Fictional seed"]
-    a,b,c,d = st.columns(4)
-    for col,status in zip((a,b,c,d), ("Received","Assigned","In progress","Resolved")):
-        col.metric(status, sum(r["status"] == status for r in rows))
+    render_metric_cards([
+        (status, sum(r["status"] == status for r in rows))
+        for status in ("Received", "Assigned", "In progress", "Resolved")
+    ])
     status = st.selectbox("Complaint status", ["All","Received","Assigned","In progress","Resolved"])
     filtered = [r for r in rows if status == "All" or r["status"] == status]
     if not filtered:
@@ -321,11 +325,12 @@ def render_workers(store):
     st.dataframe(worker_summary(workers),hide_index=True,use_container_width=True)
     pick = st.selectbox("Worker task history", [w["id"] for w in workers], format_func=lambda v: next(w["name"] for w in workers if w["id"] == v))
     w = next(w for w in workers if w["id"] == pick)
-    a,b,c,d = st.columns(4)
-    a.metric("Rating",rating_text(w))
-    b.metric("Completed",w["completed"])
-    c.metric("Completion rate",percentage(w["completion_rate"]))
-    d.metric("On-time completion",percentage(w["on_time_rate"]))
+    render_metric_cards([
+        ("Rating", rating_text(w)),
+        ("Completed", w["completed"]),
+        ("Completion rate", percentage(w["completion_rate"])),
+        ("On-time completion", percentage(w["on_time_rate"])),
+    ])
     history = [t for t in store.tasks() if t["worker_id"] == pick]
     if history:
         st.dataframe(pd.DataFrame([{"Task":t["id"],"Issue":t["title"],"Assigned":display_date(t["assigned"]),
