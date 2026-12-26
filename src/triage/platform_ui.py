@@ -42,7 +42,7 @@ def percentage(value):
     return "—" if value is None else f"{100*value:.0f}%"
 
 def rating_text(stats):
-    return f"{stats['average']:.1f}/5 ({stats['ratings']} ratings)" if stats and stats["ratings"] else "Not rated yet"
+    return f"{stats['average']:.1f}/5 ({stats['ratings']} rating{'s' if stats['ratings'] != 1 else ''})" if stats and stats["ratings"] else "Not rated yet"
 
 def manager_access(demo, expected):
     if demo:
@@ -79,7 +79,7 @@ def manager_access(demo, expected):
 def submission_form(store, demo, result, input_type):
     st.subheader("Submit complaint")
     st.caption("Send the AI-analyzed complaint to the manager and receive a private tracking code.")
-    with st.form("submit_shared_complaint"):
+    with st.form("submit_shared_complaint", clear_on_submit=True):
         if demo:
             st.info("Use a fictional resident. The public sandbox stores only the selected sample identity, locality and AI issue label, not the entered media or free text.")
             persona = st.selectbox("Fictional complainant", list(PERSONAS))
@@ -194,6 +194,8 @@ def render_tracking_page(store):
 def render_inbox(store):
     st.title("Manager inbox")
     rows = store.inbox()
+    if store.demo and not st.checkbox("Include read-only fictional history samples", value=False):
+        rows = [row for row in rows if row["source"] != "Fictional seed"]
     a,b,c,d = st.columns(4)
     for col,status in zip((a,b,c,d), ("Received","Assigned","In progress","Resolved")):
         col.metric(status, sum(r["status"] == status for r in rows))
@@ -247,7 +249,7 @@ def render_assignments(store):
         if not choices:
             st.info("No skilled worker in the recommended department; add one in Worker ratings.")
         else:
-            with st.form("assign_task"):
+            with st.form("assign_task", clear_on_submit=True):
                 worker = st.selectbox("Skilled worker", [w["id"] for w in choices],
                     format_func=lambda v: next(f"{w['name']} · {w['skill']} · {rating_text(w)}" for w in choices if w["id"] == v))
                 hours = st.number_input("Target completion (hours)", min_value=1,max_value=720,value=max(1,min(720,round(case["eta_days"]*24))))
@@ -277,7 +279,7 @@ def render_assignments(store):
         task = next(t for t in pending if t["id"] == tid)
         st.caption(f"{task['worker_name']} · {task['title']}")
         actions = ["Start","Cancel"] if task["status"] == "Assigned" else ["Complete","Request rework","Cancel"]
-        with st.form("update_task"):
+        with st.form("update_task-" + tid + "-" + task["status"], clear_on_submit=True):
             action = st.selectbox("Action", actions)
             if store.demo:
                 st.caption("Sandbox uses fixed fictional verification notes.")
