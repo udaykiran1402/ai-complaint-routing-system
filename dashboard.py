@@ -1,11 +1,15 @@
 """Complaint Auto-Routing System — triage and case management dashboard."""
 import os
 import json
+import hashlib
+import tempfile
 from datetime import datetime
 import pandas as pd
 import streamlit as st
 
 from src.triage.engine import SparseTriageEngine, DEPARTMENTS, MAX_TEXT
+from src.triage.media import (load_image, ocr_image, synthetic_image, synthetic_audio,
+                              load_whisper, transcribe_recording, normalize_recording)
 from src.triage.casebook import create_case, transition, sla_state, metrics, operational_priority
 
 st.set_page_config(page_title="Complaint Auto-Routing AI", layout="wide", page_icon="📋")
@@ -25,6 +29,10 @@ def load_sparse():
 def load_neural():
     from src.triage.neural import NeuralTriageEngine
     return NeuralTriageEngine()
+
+@st.cache_resource(show_spinner="Loading multilingual Whisper tiny (initial download may take a minute)…")
+def load_media_whisper():
+    return load_whisper()
 
 EXAMPLES = {
     "Choose an example": "",
@@ -50,7 +58,7 @@ with st.sidebar:
     if os.getenv("COMPLAINT_ENABLE_NEURAL") == "1":
         options.append("Original neural multimodal")
     mode = st.selectbox("Inference engine", options)
-    st.caption("Public demo: locally fitted sparse ML. Original multilingual MiniLM, Whisper and FAISS engine is available with the full local setup.")
+    st.caption("Public demo: Whisper tiny for audio/video, Tesseract OCR for written images, and locally fitted text ML. Full MiniLM/FAISS neural mode remains available locally.")
     st.divider()
     st.caption("Use fictional complaints only. This is a prototype, not an official government reporting or emergency-dispatch service.")
     st.caption("Cases and feedback stay in this browser session's application state; they are not a durable database. Export before leaving.")
@@ -106,6 +114,8 @@ def select_example():
     selected = st.session_state.example_choice
     if EXAMPLES[selected]:
         st.session_state.complaint_text = EXAMPLES[selected]
+        st.session_state.pop("media_processed", None)
+        st.session_state.pop("analysis", None)
 
 if page == "New complaint":
     st.title("New complaint")
@@ -113,29 +123,117 @@ if page == "New complaint":
     left, right = st.columns([0.95, 1.05], gap="large")
     with left:
         st.subheader("Complaint intake")
-        input_type = "Text"
-        if mode == "Original neural multimodal":
-            input_type = st.radio("Input channel", ["Text", "Audio", "Video"], horizontal=True)
-        if input_type == "Text":
-            st.selectbox("Try a synthetic example", list(EXAMPLES), key="example_choice", on_change=select_example)
-        else:
-            extensions = ["wav", "mp3", "m4a", "ogg", "flac"] if input_type == "Audio" else ["mp4", "mov", "webm"]
-            file = st.file_uploader("Upload recording (max 20 MB)", type=extensions)
-            if st.button("Transcribe recording", disabled=file is None):
+        st.selectbox("Try a synthetic text complaint", list(EXAMPLES), key="example_choice", on_change=select_example)
+        st.markdown("**Upload complaint evidence**")
+        st.caption("Choose one file: a written complaint image, a voice recording, or a video with speech. If the image shows an incident rather than written text, describe what happened.")
+        image_file = st.file_uploader("Image / photo complaint", type=["jpg", "jpeg", "png", "webp"], key="complaint_image")
+        audio_file = st.file_uploader("Audio complaint", type=["wav", "mp3", "ogg", "m4a", "flac", "aac", "opus"], key="complaint_audio")
+        video_file = st.file_uploader("Video complaint", type=["mp4", "mov", "webm", "mkv", "avi"], key="complaint_video")
+        uploads = [(kind, file) for kind, file in [("Image", image_file), ("Audio", audio_file), ("Video", video_file)] if file is not None]
+        selected_kind = uploads[0][0] if len(uploads) == 1 else None
+        selected_file = uploads[0][1] if len(uploads) == 1 else None
+        selected_data = selected_file.getvalue() if selected_file is not None else None
+        signature = (selected_kind, hashlib.sha256(selected_data).hexdigest()) if selected_data is not None else None
+        image_error = False
+        if selected_kind == "Image":
+            try:
+                st.image(load_image(selected_data), caption="Uploaded complaint image", width=300)
+            except ValueError as exc:
+                st.error(str(exc))
+                image_error = True
+        if len(uploads) > 1:
+            st.warning("Choose only one uploaded file at a time for intake.")
+        ocr_lang = "eng"
+        if selected_kind == "Image":
+            ocr_lang = st.selectbox("OCR language", ["eng", "tel", "hin", "eng+tel", "eng+hin"], format_func=lambda s: {"eng":"English","tel":"Telugu","hin":"Hindi","eng+tel":"English + Telugu","eng+hin":"English + Hindi"}[s])
+        if selected_kind in ("Audio", "Video"):
+            st.caption("Up to the first 120 seconds of the speech track will be processed. Public Whisper mode translates to English for the English text classifier.")
+        if st.button("Extract complaint text from file", disabled=selected_file is None or image_error, use_container_width=True):
+            st.session_state.pop("analysis", None)
+            st.session_state.pop("media_processed", None)
+            try:
+                with st.spinner("Extracting actual complaint content…"):
+                    if selected_kind == "Image":
+                        extracted = ocr_image(selected_data, ocr_lang)
+                        source = "Image OCR"
+                    elif mode == "Original neural multimodal":
+                        with tempfile.TemporaryDirectory(prefix="complaint-neural-") as folder:
+                            path = normalize_recording(selected_data, selected_file.name, selected_kind, folder)
+                            speech = engine.pipe._get_audio_processor().transcribe(str(path))
+                        extracted = speech["text"]
+                        source = selected_kind + " — original Whisper"
+                    else:
+                        speech = transcribe_recording(load_media_whisper(), selected_data, selected_file.name, selected_kind, english=True)
+                        extracted = speech["text"]
+                        source = selected_kind + " — Whisper English transcript"
+                        st.caption("Detected spoken language: " + speech["language"])
+                if extracted.strip():
+                    st.session_state.complaint_text = extracted[:MAX_TEXT]
+                    st.session_state.media_processed = {"signature": signature, "source": source}
+                    st.success("Extracted text ready. Review and edit it before analysis.")
+                elif selected_kind == "Image":
+                    st.info("No readable text was found. Describe the incident manually; the image can accompany the description.")
+                else:
+                    st.warning("No intelligible speech was extracted. Try a clearer recording or enter text.")
+            except (ValueError, RuntimeError) as exc:
+                st.error(str(exc))
+            except Exception:
+                st.error("Media extraction failed. Check the file, decoder, or initial model download; no transcript was substituted.")
+        with st.expander("Try sample image or audio without uploading"):
+            st.caption("These synthetic examples actually run OCR or speech recognition.")
+            pic, voice = st.columns(2)
+            if pic.button("Run image sample", disabled=bool(uploads), use_container_width=True):
                 try:
-                    with st.spinner("Transcribing locally with Whisper…"):
-                        st.session_state.complaint_text = engine.transcribe(file.getvalue(), file.name, input_type)
-                    st.success("Transcript ready. Verify the text before analysis.")
+                    sample = synthetic_image()
+                    extracted = ocr_image(sample)
+                    st.image(load_image(sample), caption="Synthetic written complaint")
+                    if not extracted.strip():
+                        raise ValueError("Sample image contained no readable text.")
+                    st.session_state.complaint_text = extracted
+                    st.session_state.media_processed = {"signature": None, "source": "Image OCR — synthetic sample"}
+                    st.session_state.pop("analysis", None)
+                    st.success("Image OCR completed.")
                 except Exception:
-                    st.error("Transcription failed. Check file, Whisper and FFmpeg installation.")
-        text = st.text_area("Complaint text / reviewed transcript", key="complaint_text", height=180, max_chars=MAX_TEXT,
+                    st.error("Sample OCR did not complete.")
+            if voice.button("Run audio sample", disabled=bool(uploads), use_container_width=True):
+                try:
+                    sample = synthetic_audio()
+                    st.audio(sample, format="audio/wav")
+                    with st.spinner("Transcribing synthetic audio…"):
+                        speech = transcribe_recording(load_media_whisper(), sample, "sample.wav", "Audio", english=True)
+                    if not speech["text"].strip():
+                        raise ValueError("Sample audio contained no recognized speech.")
+                    st.session_state.complaint_text = speech["text"]
+                    st.session_state.media_processed = {"signature": None, "source": "Audio — synthetic Whisper sample"}
+                    st.session_state.pop("analysis", None)
+                    st.success("Audio speech recognition completed.")
+                except Exception:
+                    st.error("Sample speech recognition did not complete. No transcript was substituted.")
+        processed = st.session_state.get("media_processed")
+        if selected_kind and processed and processed.get("signature") == signature:
+            input_type = processed["source"]
+        elif selected_kind == "Image" and not image_error:
+            input_type = "Image + manual description"
+        elif not uploads and processed and processed.get("signature") is None:
+            input_type = processed["source"]
+        else:
+            input_type = "Text"
+        media_ready = len(uploads) <= 1 and not image_error and (
+            selected_kind not in ("Audio", "Video") or (processed is not None and processed.get("signature") == signature)
+        )
+        if not media_ready:
+            st.caption("Extract the selected audio/video text first, or remove the upload to use text input.")
+        st.caption("Input source: " + input_type)
+        text = st.text_area("Complaint text / reviewed transcript", key="complaint_text", height=160, max_chars=MAX_TEXT,
                             placeholder="Describe the problem, location context, duration and urgency. Avoid personal identifiers.")
-        if st.button("Analyze complaint", type="primary", use_container_width=True):
+        if mode == "Lightweight text ML":
+            st.caption("The public classifier is English-oriented. Review the OCR/transcript in English before routing.")
+        if st.button("Analyze complaint", type="primary", use_container_width=True, disabled=not media_ready):
             st.session_state.pop("analysis", None)
             try:
                 result = engine.predict(text)
                 duplicates = engine.find_duplicates(result["text"], cases)
-                st.session_state.analysis = {"key": (engine.model_id, input_type, text.strip()), "result": result, "duplicates": duplicates, "created": None}
+                st.session_state.analysis = {"key": (engine.model_id, input_type, signature, text.strip()), "result": result, "duplicates": duplicates, "created": None}
             except ValueError as exc:
                 st.warning(str(exc))
             except Exception:
@@ -144,8 +242,8 @@ if page == "New complaint":
             st.caption("Last created case: " + st.session_state.last_case)
     with right:
         analysis = st.session_state.get("analysis")
-        if not analysis or analysis["key"] != (engine.model_id, input_type, text.strip()):
-            st.info("Your AI triage report will appear here after analysis.")
+        if not analysis or analysis["key"] != (engine.model_id, input_type, signature, text.strip()):
+            st.info("Upload a photo, audio or video, or enter text. Your AI triage report will appear here after analysis.")
         else:
             render_evidence(analysis["result"], analysis["duplicates"])
             if analysis["created"]:
@@ -267,4 +365,4 @@ else:
     st.dataframe(pd.DataFrame(measured["test"]["confusion_matrix"], index=DEPARTMENTS, columns=DEPARTMENTS), use_container_width=True)
     st.subheader("Engineering")
     st.markdown("Word and character TF-IDF · Logistic regression for routing and priority · Ridge regression for ETA · cosine retrieval · validation-selected review gate · local linear contributions · auditable workflow.")
-    st.caption("The original local neural mode uses multilingual MiniLM, the original officer and priority classifiers, ETA model, FAISS and Whisper transcription. Its multilingual or media performance is not measured by this benchmark.")
+    st.caption("Media intake uses OCR or Whisper to produce reviewed text. The original local neural mode uses multilingual MiniLM, the original officer and priority classifiers, ETA model, FAISS and original Whisper transcription. Neither OCR nor speech recognition performance is measured by this text-classifier benchmark.")

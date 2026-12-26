@@ -2,7 +2,7 @@
 
 ## Boundary and execution modes
 
-This repository separates inference from case operations. The public dashboard uses a reproducible sparse NLP engine, trained once per application process on synthetic data, with no neural-model download. A full local installation can select the original MiniLM + FAISS implementation and attach media via Whisper. Neither mode sends complaints to an external AI inference API.
+This repository separates inference from case operations. The public dashboard uses a reproducible sparse NLP engine, trained once per application process on synthetic data, with no routing-model download; media transcription lazily downloads Whisper tiny weights. A full local installation can select the original MiniLM + FAISS implementation and attach media via original Whisper. Both modes expose text, image, audio and video on the front page; Tesseract extracts visible written text and FFmpeg bounds the speech track to 120 seconds. An incident photo without text requires a description. The hosted Whisper tiny model runs locally on the server using CPU int8 and returns an editable English transcript. Neither mode sends complaints to an external AI inference API.
 
 ## Pipeline contracts
 

@@ -1,32 +1,36 @@
 # AI Complaint Auto-Routing System — Streamlit demo
 
-This deployment branch intentionally uses the lightweight text engine. For the full local neural/audio/video setup, see [main](https://github.com/udaykiran1402/ai-complaint-routing-system/tree/main).
+This deployment branch uses the lightweight routing engine with real multimodal intake (Whisper tiny and Tesseract). For the full local neural/audio/video setup, see [main](https://github.com/udaykiran1402/ai-complaint-routing-system/tree/main).
 
 **Multimodal grievance triage · supervised NLP · confidence-aware routing · human review · case operations**
 
 A decision-support prototype for municipal/public-service complaints. Convert a complaint into a proposed responsible officer, priority, estimated resolution time and similar evidence; then create and manage a case with a traceable audit trail. It is not an official grievance portal or emergency dispatch service.
 
+**Live demo:** [Open Complaint Auto-Routing AI](https://complaint-routing-udaykiran.streamlit.app/)
+
 ## Two inference modes
 
 | | Lightweight public demo | Original local neural pipeline |
 |---|---|---|
-| Input | English text | Text, audio, video (speech track) |
+| Input | Text, written complaint image (OCR), audio and video (speech track) | Text, written complaint image, audio, video |
 | Representation | Word + character TF-IDF | Multilingual MiniLM sentence embeddings |
 | Routing | Logistic regression | Original logistic regression |
 | Priority | Logistic regression + review policy | Original random forest + review policy |
 | ETA | Ridge regression | Original ETA regressor |
 | Retrieval | Sparse cosine similarity | FAISS cosine similarity |
-| Setup | Trains deterministically on startup; CPU only | Download weights and train artifacts first; Whisper and FFmpeg for media |
+| Media | Multilingual Whisper tiny (CPU int8, English transcript), Tesseract OCR | Original Whisper with FFmpeg; Tesseract OCR |
 | External AI inference API | None | None after model setup |
 
-The new dashboard supports the lightweight model and, with the full artifacts installed, the original neural engine. The deployed demo deliberately avoids heavy neural weights and media inference. No fake neural outputs are substituted if model loading fails.
+The new dashboard supports the lightweight model and, with the full artifacts installed, the original neural engine. The deployed demo avoids the heavier MiniLM and original Whisper base weights, but performs real media extraction using CPU-int8 Whisper tiny and OCR. No fake neural outputs are substituted if model loading fails.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
   A[Text] --> C[Validated complaint text]
-  B[Audio or video local only] --> W[Whisper and FFmpeg]
+  B[Audio or video] --> W[Whisper and FFmpeg]
+  P[Written complaint image] --> O[Tesseract OCR]
+  O --> C
   W --> C
   C --> D[TF-IDF or MiniLM]
   D --> E[Officer classifier]
@@ -41,6 +45,10 @@ flowchart LR
   J --> K[Human review or demo assignment]
   K --> L[Case lifecycle and SLA dashboard]
 ```
+
+## Multimodal complaint intake
+
+The front page includes separate upload controls for an image, audio and video as well as text. Choose one uploaded file, extract its text, then review and edit the transcript before routing. Image OCR extracts visible printed text in English, Telugu or Hindi; it is not scene recognition or a pothole detector. For a photo with no readable text, enter a description of the incident. Audio and video use the speech track; no visual video frame classification is claimed. The hosted engine uses multilingual Whisper tiny with int8 CPU inference, downloading weights once if needed and translating speech to English for the public classifier. The original local neural mode uses the original Whisper adapter. Uploads are capped at 20 MB; audio processing covers up to the first 120 seconds; raw media is not retained in cases. Synthetic image and audio samples perform actual OCR/transcription rather than returning preset text. The public routing model remains English-oriented.
 
 ## Engineering features
 
@@ -81,8 +89,11 @@ Activate the environment (PowerShell: `.\.venv\Scripts\Activate.ps1`; macOS/Linu
 
 ```bash
 pip install -r requirements-demo.txt
+# Install FFmpeg and Tesseract OCR with desired language packs; see packages.txt.
+# espeak-ng is optional for generating the synthetic speech example.
 python -m streamlit run dashboard.py
 python -m unittest discover -s tests -p test_triage.py -v
+python -m unittest discover -s tests -p test_media.py -v
 python -m src.triage.benchmark
 ```
 
@@ -94,7 +105,7 @@ Use a separate Python environment with FFmpeg installed and internet for initial
 
 ```bash
 pip install -r requirements.txt
-pip install "streamlit>=1.45,<2"
+pip install "streamlit>=1.45,<2" Pillow faster-whisper
 python scripts/download_models.py
 python scripts/generate_data.py
 python scripts/train_pipeline.py
@@ -117,6 +128,7 @@ On macOS/Linux use `COMPLAINT_ENABLE_NEURAL=1 python -m streamlit run dashboard.
 |---|---|
 | `dashboard.py` | Streamlit triage, queue, operations and evaluation |
 | `src/triage/engine.py` | Lightweight model, grouped split, score-gated inference, evidence |
+| `src/triage/media.py` | Bounded image OCR, FFmpeg decoding, Whisper tiny and synthetic media examples |
 | `src/triage/neural.py` | Optional original neural inference and media adapter |
 | `src/triage/casebook.py` | Case state machine, urgency rule, SLA, audit trail |
 | `src/inference/`, `src/training/`, `src/preprocessing/` | Original neural workflow |
@@ -126,7 +138,7 @@ On macOS/Linux use `COMPLAINT_ENABLE_NEURAL=1 python -m streamlit run dashboard.
 
 ## Limitations
 
-- Synthetic templates are limited and do not validate real citizen complaints, accents, languages or response times. Public text mode is English-oriented. No real usage, calibrated confidence, production SLA or operational impact is claimed.
+- Synthetic templates are limited and do not validate real citizen complaints, accents, languages or response times. Public routing is English-oriented; OCR/transcription are separately processed and not measured by the routing benchmark. No real usage, calibrated confidence, production SLA or operational impact is claimed.
 - ETA approximates synthetic labels. The workflow uses a separate illustrative SLA rule; overdue cases are calculated when the dashboard runs, not notified externally.
 - Cases reside in Streamlit session state, not a database. A new session or server restart can lose them. Use fictional complaints; no identity, real department integration, authentication or multi-user persistence is supplied.
 - The original neural adapter is intended for full local setup; its newly integrated dashboard flow has not been executed in the lightweight test environment.
