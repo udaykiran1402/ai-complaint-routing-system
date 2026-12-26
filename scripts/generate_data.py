@@ -102,11 +102,12 @@ LONG_DURATION_KEYWORDS = ["week", "weeks", "many days", "several days", "long ti
 SHORT_DURATION_KEYWORDS = ["today", "morning", "hours", "1 day"]
 
 
-def generate_complaint(officer_id: int) -> dict:
+def generate_complaint(officer_id: int, template=None, rng=None) -> dict:
     """Generate a single complaint."""
-    template = random.choice(COMPLAINT_TEMPLATES[officer_id])
-    location = random.choice(LOCATIONS)
-    duration = random.choice(DURATIONS)
+    rng = rng if rng is not None else random
+    template = template if template is not None else rng.choice(COMPLAINT_TEMPLATES[officer_id])
+    location = rng.choice(LOCATIONS)
+    duration = rng.choice(DURATIONS)
     
     text = template.format(location=location, duration=duration)
     
@@ -116,13 +117,13 @@ def generate_complaint(officer_id: int) -> dict:
     # Start with base priority
     if any(kw in text_lower for kw in HIGH_PRIORITY_KEYWORDS):
         priority = 2  # High
-        eta_days = random.uniform(0.5, 3)
+        eta_days = rng.uniform(0.5, 3)
     elif any(kw in text_lower for kw in MEDIUM_PRIORITY_KEYWORDS):
         priority = 1  # Medium
-        eta_days = random.uniform(2, 7)
+        eta_days = rng.uniform(2, 7)
     else:
         priority = 0  # Low
-        eta_days = random.uniform(5, 14)
+        eta_days = rng.uniform(5, 14)
     
     # Adjust priority based on duration mentioned
     if any(dur in text_lower for dur in LONG_DURATION_KEYWORDS):
@@ -139,23 +140,23 @@ def generate_complaint(officer_id: int) -> dict:
         if "outage" in text_lower or "power" in text_lower:
             if "2 days" in text_lower or "3 days" in text_lower or any(dur in text_lower for dur in LONG_DURATION_KEYWORDS):
                 priority = max(1, priority)  # At least Medium
-                eta_days = random.uniform(1, 4)
+                eta_days = rng.uniform(1, 4)
     
     if officer_id == 0:  # Water Supply
         # Water disruption is critical
         if "disrupted" in text_lower or "no water" in text_lower:
             if any(dur in text_lower for dur in LONG_DURATION_KEYWORDS) or "days" in text_lower:
                 priority = max(1, priority)  # At least Medium
-                eta_days = random.uniform(1, 5)
+                eta_days = rng.uniform(1, 5)
     
     if officer_id == 2:  # Road
         # Accidents make it high priority
         if "accident" in text_lower:
             priority = 2
-            eta_days = random.uniform(1, 3)
+            eta_days = rng.uniform(1, 3)
     
     # Add some randomness but keep it reasonable
-    eta_days += random.uniform(-0.5, 0.5)
+    eta_days += rng.uniform(-0.5, 0.5)
     eta_days = max(0.5, min(eta_days, 15))  # Cap between 0.5 and 15 days
     
     return {

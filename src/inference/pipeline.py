@@ -131,11 +131,11 @@ class ComplaintRoutingPipeline:
             "officer": {
                 "id": officer_id,
                 "name": OFFICERS[officer_id]["name"],
-                "confidence": float(officer_probs[officer_id])
+                "confidence": float(officer_probs[list(self.officer_router.model.classes_).index(officer_id)])
             },
             "priority": {
                 "level": priority_label,
-                "confidence": float(priority_probs[priority_id])
+                "confidence": float(priority_probs[list(self.priority_classifier.model.classes_).index(priority_id)])
             },
             "eta": {
                 "days": round(eta_days, 1),

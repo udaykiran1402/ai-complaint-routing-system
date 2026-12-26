@@ -45,6 +45,7 @@ class VideoProcessor:
             
             return output_path
         except ffmpeg.Error as e:
+            Path(output_path).unlink(missing_ok=True)
             raise RuntimeError(f"Error extracting audio: {e.stderr.decode()}")
     
     def process_video(self, video_path: str, language: Optional[str] = None) -> dict:

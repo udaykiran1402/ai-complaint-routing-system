@@ -1,63 +1,73 @@
-# AI-Powered Complaint Auto-Routing System
+# AI Complaint Auto-Routing System
 
-A local multimodal machine-learning pipeline for supporting public grievance triage. It routes complaints to an officer, predicts urgency and resolution time, and retrieves similar historical cases.
+**Multimodal grievance triage · supervised NLP · confidence-aware routing · human review · case operations**
 
-**Engineering focus:** NLP · Speech-to-text · Classification and regression · Vector search · Local inference
+A decision-support prototype for municipal/public-service complaints. Convert a complaint into a proposed responsible officer, priority, estimated resolution time and similar evidence; then create and manage a case with a traceable audit trail. It is not an official grievance portal or emergency dispatch service.
 
-## What it solves
+## Two inference modes
 
-Manual triage of public complaints requires identifying the responsible department, assessing urgency and reviewing similar issues. This project demonstrates how a single pipeline can turn complaint text or transcribed audio/video into structured decision-support information. It uses synthetic data for demonstration, not actual operational complaint records.
+| | Lightweight public demo | Original local neural pipeline |
+|---|---|---|
+| Input | English text | Text, audio, video (speech track) |
+| Representation | Word + character TF-IDF | Multilingual MiniLM sentence embeddings |
+| Routing | Logistic regression | Original logistic regression |
+| Priority | Logistic regression + review policy | Original random forest + review policy |
+| ETA | Ridge regression | Original ETA regressor |
+| Retrieval | Sparse cosine similarity | FAISS cosine similarity |
+| Setup | Trains deterministically on startup; CPU only | Download weights and train artifacts first; Whisper and FFmpeg for media |
+| External AI inference API | None | None after model setup |
+
+The new dashboard supports the lightweight model and, with the full artifacts installed, the original neural engine. The deployed demo deliberately avoids heavy neural weights and media inference. No fake neural outputs are substituted if model loading fails.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    A[Text complaint] --> D[Multilingual sentence embedding]
-    B[Audio complaint] --> C[Whisper transcription]
-    V[Video complaint] --> C
-    C --> D
-    D --> E[Officer classifier]
-    D --> F[Priority classifier]
-    D --> G[ETA regressor]
-    D --> H[FAISS similarity search]
-    E --> I[Structured triage result]
-    F --> I
-    G --> I
-    H --> I
+  A[Text] --> C[Validated complaint text]
+  B[Audio or video local only] --> W[Whisper and FFmpeg]
+  W --> C
+  C --> D[TF-IDF or MiniLM]
+  D --> E[Officer classifier]
+  D --> F[Priority classifier]
+  D --> G[ETA regressor]
+  D --> H[Cosine or FAISS retrieval]
+  E --> I[Ranked candidates and review gate]
+  F --> I
+  G --> I
+  H --> I
+  I --> J[Session duplicate and urgency checks]
+  J --> K[Human review or demo assignment]
+  K --> L[Case lifecycle and SLA dashboard]
 ```
 
-- **Speech processing:** Whisper; video input uses FFmpeg before transcription.
-- **Text representation:** multilingual MiniLM sentence embeddings.
-- **Prediction:** scikit-learn classifiers and regression, trained by the included pipeline.
-- **Retrieval:** FAISS index of similar synthetic complaints.
-- **Deployment choice:** local CPU inference once prerequisites, models and assets are available; no external inference API is required by the documented workflow.
+## Engineering features
 
-## Demonstration
+- Eight officer categories: water, electricity, roads, sanitation, building inspection, noise, public health and parks.
+- Top-three officer candidates, uncalibrated model scores, positive linear word contributions (sparse model), retrieval evidence and measured per-request inference latency.
+- Model-score gate based on maximum score, top-two margin and nearest reference similarity. Lightweight thresholds selected using only held-out validation templates, maximizing coverage at a target validation selective accuracy of at least 95% when possible.
+- Separate urgency-term policy raises the operational priority and requires human review; a possible duplicate against the current case queue also requires review. No complaints are silently merged or discarded.
+- Case ID, manual approve or reassign, start work, resolve and reopen with required notes for consequential transitions; timeline and JSON export.
+- Session-level operational metrics, priority/department breakdown, SLA due and overdue candidates. Demo SLA goals (24/72/168 hours) are illustrative policy targets, not predictions or real government commitments.
 
-The repository includes screenshots of the existing application:
+## Reproduced evaluation — lightweight ML
 
-![Complaint routing result](results/WhatsApp%20Image%202026-05-30%20at%2012.31.16.jpeg)
+The original generator was extended with authored synthetic phrase templates, then grouped by template before train/validation/test generation, preserving distinct template families across the three splits. Seed 42; 24 variants per template. The vectorizer, classifiers and regressor are fitted on training only; the routing gate is chosen on validation only. These are development-set synthetic results, not an independent real-world benchmark.
 
-[Officer and priority result](results/WhatsApp%20Image%202026-05-30%20at%2012.31.23.jpeg) · [System output](results/WhatsApp%20Image%202026-05-30%20at%2012.31.28.jpeg)
-
-Try a fictional complaint such as “Water supply has been disrupted for three days.” The pipeline returns the proposed officer, predicted priority, estimated resolution time and similar cases. See [DEMO.md](DEMO.md) for previously recorded example results.
-
-## Reported evaluation
-
-The original [demo documentation](DEMO.md) reports the following synthetic-data experiment. The figures below distinguish training from held-out test results; they are historical project-reported metrics, not newly reproduced measurements.
-
-| Component | Training | Test |
+| Metric | Validation | Grouped test |
 |---|---:|---:|
-| Officer routing accuracy | 87.3% | 85.5% |
-| Priority classification accuracy | 82.1% | 80.0% |
-| ETA mean absolute error | 1.09 days | 2.00 days |
-| ETA root mean squared error | — | 2.47 days |
+| Samples / template groups | 384 / 16 | 384 / 16 |
+| Officer routing accuracy | 87.2% | 87.2% |
+| Officer routing macro F1 | 0.876 | 0.869 |
+| Priority macro F1 | 0.650 | 0.915 |
+| ETA MAE | 2.66 days | 2.64 days |
+| Score-gate coverage | 68.2% | 71.1% |
+| Accuracy among accepted routes | 98.9% | 90.1% |
 
-The documentation reports 1,000 training examples, 200 test examples and a FAISS index of 1,000 training complaint vectors. The current public repository does not include all generated model artifacts or the synthetic dataset; use the training scripts to regenerate them. No production impact or real-user adoption is claimed.
+Training: **2,808 generated rows across 117 template groups**. Selected gate: score ≥ 0.55, margin ≥ 0.10, cosine ≥ 0.20. The score gate evaluation excludes operational urgency and live duplicate rules. Reproduce with `python -m src.triage.benchmark`. Results above were measured on Python 3.12.16, scikit-learn 1.8.0, NumPy 2.3.5, pandas 2.2.3, SciPy 1.17.0. The dashboard calculates and displays its runtime metrics rather than a static claim.
 
-## Run locally
+Original multimodal experiments are documented in [DEMO.md](DEMO.md). Those historical results are distinct from this benchmark; the public repository contains configuration and training code, not all trained neural artifacts.
 
-**Prerequisites:** Python, Git and FFmpeg for audio/video support. The first model download requires internet access.
+## Run the lightweight dashboard
 
 ```bash
 git clone https://github.com/udaykiran1402/ai-complaint-routing-system.git
@@ -65,39 +75,59 @@ cd ai-complaint-routing-system
 python -m venv .venv
 ```
 
-Activate the environment with `.\.venv\Scripts\Activate.ps1` on Windows PowerShell or `source .venv/bin/activate` on macOS/Linux.
+Activate the environment (PowerShell: `.\.venv\Scripts\Activate.ps1`; macOS/Linux: `source .venv/bin/activate`).
+
+```bash
+pip install -r requirements-demo.txt
+python -m streamlit run dashboard.py
+python -m unittest discover -s tests -p test_triage.py -v
+python -m src.triage.benchmark
+```
+
+Try **Water supply**, **Electricity — urgent review** and **Outside supported categories**. Analyze, create a case and use Case queue to approve/assign, start work and resolve. Operations shows session counts and export. The application requires no API key.
+
+## Run the original neural / audio / video mode locally
+
+Use a separate Python environment with FFmpeg installed and internet for initial model setup:
 
 ```bash
 pip install -r requirements.txt
+pip install "streamlit>=1.45,<2"
 python scripts/download_models.py
 python scripts/generate_data.py
 python scripts/train_pipeline.py
-python app/cli.py --text "Water supply has been disrupted for three days"
 ```
 
-Launch the web application:
+The training command regenerates omitted artifacts, including the embedding checkpoint, classifiers, ETA regressor and FAISS index. The original script's recorded test split is separate from the lightweight grouped benchmark.
 
-```bash
-python app/web_app.py
+Enable original mode and run the updated dashboard (PowerShell):
+
+```powershell
+$env:COMPLAINT_ENABLE_NEURAL = "1"
+python -m streamlit run dashboard.py
 ```
 
-Open the local address printed by Flask. For platform-specific dependencies and troubleshooting, see [INSTALL.md](INSTALL.md). The repository also documents an [archived model download](https://drive.google.com/file/d/1NF-XJzIlY95hu7fnY73yRCsCkqTbsyJk/view?usp=sharing); access and compatibility have not been reverified.
+On macOS/Linux use `COMPLAINT_ENABLE_NEURAL=1 python -m streamlit run dashboard.py`. Select **Original neural multimodal** from the sidebar. Audio/video transcription requires the local Whisper model and FFmpeg; review/edit the transcript before submitting it. The original CLI (`python app/cli.py --text "Water supply disrupted"`) and Flask web app (`python app/web_app.py`) remain available.
 
-## Repository guide
+## Repository map
 
-| Path | Purpose |
+| Path | Responsibility |
 |---|---|
-| `app/` | CLI and web interfaces |
-| `src/` | Preprocessing, models and similarity retrieval |
-| `scripts/` | Model download, synthetic data generation and training |
-| `models/saved/` | Bundled model assets and generated model location |
-| `tests/`, `test_examples.py` | Test examples |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | System design |
-| [DEMO.md](DEMO.md) | Historical examples and evaluation |
-| [INSTALL.md](INSTALL.md) | Installation guide |
+| `dashboard.py` | Streamlit triage, queue, operations and evaluation |
+| `src/triage/engine.py` | Lightweight model, grouped split, score-gated inference, evidence |
+| `src/triage/neural.py` | Optional original neural inference and media adapter |
+| `src/triage/casebook.py` | Case state machine, urgency rule, SLA, audit trail |
+| `src/inference/`, `src/training/`, `src/preprocessing/` | Original neural workflow |
+| `scripts/` | Original model setup, data generation and training |
+| `tests/test_triage.py` | Reproducible lightweight and workflow tests |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Design, decisions and limitations |
 
-## Limitations and next steps
+## Limitations
 
-This is a decision-support prototype. Synthetic examples do not represent real operational distributions. Real deployment needs governed data, multilingual testing, calibrated confidence, human review, privacy controls and monitoring. Reproduce the reported metrics and measure latency on a documented hardware configuration before claiming production performance.
+- Synthetic templates are limited and do not validate real citizen complaints, accents, languages or response times. Public text mode is English-oriented. No real usage, calibrated confidence, production SLA or operational impact is claimed.
+- ETA approximates synthetic labels. The workflow uses a separate illustrative SLA rule; overdue cases are calculated when the dashboard runs, not notified externally.
+- Cases reside in Streamlit session state, not a database. A new session or server restart can lose them. Use fictional complaints; no identity, real department integration, authentication or multi-user persistence is supplied.
+- The original neural adapter is intended for full local setup; its newly integrated dashboard flow has not been executed in the lightweight test environment.
+- Real deployment would require governed labeled data, privacy/access controls, durable storage, monitoring, independent evaluation and human ownership of decisions.
 
 **Author:** Uday Kiran Anagalla

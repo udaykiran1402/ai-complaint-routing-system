@@ -67,12 +67,14 @@ class SimilaritySearch:
         faiss.normalize_L2(query_embedding)
         
         # Search
-        similarities, indices = self.index.search(query_embedding, k)
+        if k < 1 or self.index.ntotal == 0:
+            return []
+        similarities, indices = self.index.search(query_embedding, min(k, self.index.ntotal))
         
         # Prepare results
         results = []
         for i, (idx, sim) in enumerate(zip(indices[0], similarities[0])):
-            if idx < len(self.complaint_metadata):
+            if 0 <= idx < len(self.complaint_metadata):
                 result = self.complaint_metadata[idx].copy()
                 result['similarity_score'] = float(sim)
                 result['rank'] = i + 1
